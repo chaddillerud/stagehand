@@ -48,7 +48,23 @@ try {
             fly deploy --config fly.stagehand.toml --app $App --remote-only --build-arg "STAGEHAND_BUILD_SHA=$Commit"
             if ($LASTEXITCODE -ne 0) { throw 'Fly deployment failed.' }
         } finally { Pop-Location }
-    } finally { Remove-Item -LiteralPath $Scratch -Recurse -Force }
+    } finally {
+        for ($attempt = 1; $attempt -le 5; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $Scratch) {
+                    Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction Stop
+                }
+                break
+            } catch {
+                if ($attempt -lt 5) {
+                    Start-Sleep -Seconds 2
+                } else {
+                    Write-Warning "Temporary build directory could not be removed: $Scratch"
+                    Write-Warning "Continuing with deployment verification."
+                }
+            }
+        }
+    }
     fly status --app $App
     if ($LASTEXITCODE -ne 0) { throw 'Fly status failed.' }
     fly checks list --app $App
