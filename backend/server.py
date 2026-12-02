@@ -52,6 +52,8 @@ class LyricRevision(BaseModel):
     saved_at: datetime
 
 class Song(BaseModel):
+    tab_text: str = Field(default="", max_length=100000)
+    tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: str = Field(default="", max_length=100000)
     chart_key: str = Field(default="", max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: List[str] = Field(default_factory=list, max_length=30)
@@ -80,6 +82,8 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
+    tab_text: str = Field(default="", max_length=100000)
+    tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: str = Field(default="", max_length=100000)
     chart_key: str = Field(default="", max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: List[str] = Field(default_factory=list, max_length=30)
@@ -102,6 +106,8 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
+    tab_text: Optional[str] = Field(default=None, max_length=100000)
+    tab_source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: Optional[str] = Field(default=None, max_length=100000)
     chart_key: Optional[str] = Field(default=None, max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: Optional[List[str]] = Field(default=None, max_length=30)
@@ -759,6 +765,71 @@ app.include_router(api_router)
 app.include_router(build_gig_router(db))
 from rehearsal_routes import build_rehearsal_router
 app.include_router(build_rehearsal_router(db))
+from music_import_routes import build_music_import_router
+app.include_router(build_music_import_router(db, Song))
+
+# v1.8: protect a consistent archive against writes through this single app process.
+from backup_routes import build_backup_router
+from backup_archive import ArchiveError
+from gig_routes import BandInput, VenueInput, GigInput, PlayedSet
+from rehearsal_routes import Plan as RehearsalPlan, Outcome as RehearsalOutcome
+
+
+def validate_backup_records(library):
+    def input_values(model, row):
+        return {k: row[k] for k in model.model_fields if k in row}
+    for collection, rows in library.items():
+        for row in rows:
+            if not all(isinstance(row.get(k), str) and row[k] for k in ('created_at', 'updated_at')):
+                raise ArchiveError('Record is missing timestamps: ' + collection)
+            for k in ('created_at', 'updated_at'):
+                datetime.fromisoformat(row[k].replace('Z', '+00:00'))
+            if collection == 'songs': Song.model_validate(row)
+            elif collection == 'setlists': SetList.model_validate(row)
+            elif collection == 'stagehand_bands': BandInput.model_validate(input_values(BandInput, row))
+            elif collection == 'stagehand_venues': VenueInput.model_validate(input_values(VenueInput, row))
+            elif collection == 'stagehand_gigs':
+                status = row.get('status')
+                if status not in ('scheduled', 'cancelled', 'completed'):
+                    raise ArchiveError('Invalid gig status')
+                values = input_values(GigInput, row)
+                if status == 'completed': values['status'] = 'scheduled'
+                GigInput.model_validate(values)
+                if status == 'completed':
+                    slots = row.get('performed_sets')
+                    if not isinstance(slots, list) or len(slots) != len(row.get('sets', [])) or not isinstance(row.get('completed_at'), str):
+                        raise ArchiveError('Invalid completed gig')
+                    for slot in slots:
+                        songs = slot.get('songs') if isinstance(slot, dict) else None
+                        if not isinstance(songs, list) or not all(isinstance(s, dict) and isinstance(s.get('id'), str) and isinstance(s.get('name'), str) for s in songs):
+                            raise ArchiveError('Invalid performed song snapshot')
+                        PlayedSet.model_validate({'setlist_id':slot.get('setlist_id'), 'song_ids':[s['id'] for s in songs]})
+            elif collection == 'stagehand_rehearsals':
+                RehearsalPlan.model_validate(input_values(RehearsalPlan, row))
+                if row.get('status') not in ('planned','completed'):
+                    raise ArchiveError('Invalid rehearsal status')
+                if row['status'] == 'completed':
+                    outcomes = row.get('outcomes')
+                    if not isinstance(outcomes,list) or len(outcomes)!=len(row.get('song_ids',[])) or not isinstance(row.get('completed_at'),str):
+                        raise ArchiveError('Invalid completed rehearsal')
+                    for outcome in outcomes:
+                        if not isinstance(outcome, dict): raise ArchiveError('Invalid rehearsal outcome')
+                        RehearsalOutcome.model_validate(input_values(RehearsalOutcome, outcome))
+                    if [o['song_id'] for o in outcomes] != row.get('song_ids'):
+                        raise ArchiveError('Invalid rehearsal history order')
+
+
+app.include_router(build_backup_router(db, AUDIO_STORAGE_DIR, build_version, validate_backup_records))
+_backup_write_lock = asyncio.Lock()
+
+@app.middleware('http')
+async def backup_consistency(request, call_next):
+    path = request.url.path
+    if path.startswith('/api/') and (request.method in ('POST','PUT','PATCH','DELETE') or path == '/api/backup/export'):
+        async with _backup_write_lock:
+            return await call_next(request)
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,

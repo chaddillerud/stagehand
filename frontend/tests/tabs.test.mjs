@@ -1,0 +1,4 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {normalizeTab,validSource,tabStats} from '../src/tabs.mjs';
+test('tab alignment and line endings',()=>{const raw='  e|--0--|\r\n B|--1--|\r\n   ';assert.equal(normalizeTab(raw),'  e|--0--|\n B|--1--|\n   ');assert.equal(tabStats(normalizeTab(raw)).strings,2);});
+test('source link restricts host and protocol',()=>{assert.equal(validSource('https://tabs.ultimate-guitar.com/tab/example'),true);assert.equal(validSource(''),true);for(const url of ['http://ultimate-guitar.com/a','https://ultimate-guitar.com.evil.test/a','https://evil.test/ultimate-guitar.com','javascript:alert(1)','https://ultimate-guitar.com@evil.test/a'])assert.equal(validSource(url),false)});
+test('binary and excessive input rejected',()=>{assert.throws(()=>normalizeTab('x\0y'));assert.throws(()=>normalizeTab('x'.repeat(100001)));assert.equal(normalizeTab('\ufeffe|--0--|'),'e|--0--|')});

@@ -10,6 +10,9 @@ import Repertoire from "./pages/Repertoire";
 import Gigs from "./pages/Gigs";
 import Rehearsals from "./pages/Rehearsals";
 import Charts from "./pages/Charts";
+import Tabs from "./pages/Tabs";
+import MusicImport from "./pages/MusicImport";
+import Backups from "./pages/Backups";
 import { Toaster } from "sonner";
 
 function App() {
@@ -24,6 +27,10 @@ function App() {
           <Route path="/rehearsals" element={<Rehearsals />} />
           <Route path="/charts" element={<Charts />} />
           <Route path="/charts/:songId" element={<Charts />} />
+          <Route path="/tabs" element={<Tabs />} />
+          <Route path="/music-import" element={<MusicImport />} />
+          <Route path="/tabs/:songId" element={<Tabs />} />
+          <Route path="/backup" element={<Backups />} />
           <Route path="/offline" element={<OfflinePlayer />} />
           <Route path="/offline/:id" element={<OfflinePlayer />} />
           <Route path="/setlist/:id" element={<SetListEditor />} />

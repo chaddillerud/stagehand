@@ -4,6 +4,7 @@ import axios from "axios";
 import { toast } from "sonner";
 import { saveSnapshot } from "../offlineStore.mjs";
 import ChordChart from "../components/ChordChart";
+import TabView from "../components/TabView";
 import usePedalControls from "../components/usePedalControls";
 import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
@@ -63,6 +64,7 @@ export default function Teleprompter() {
   const [fontSize, setFontSize] = useState(() => readPreference('fontSize', 'large', ['small', 'medium', 'large', 'xlarge'])); // small, medium, large, xlarge
   const [showSettings, setShowSettings] = useState(false);
   const [showChordChart, setShowChordChart] = useState(false);
+  const [showTab,setShowTab]=useState(false);
   const [chartNotation, setChartNotation] = useState('chords');
   const [chordScale, setChordScale] = useState(0.8);
   const [stageView,setStageView]=useState(false);
@@ -294,7 +296,7 @@ export default function Teleprompter() {
     }
 
     // Parse pause markers
-    const usingChart = showChordChart && !!currentSong.chord_chart;
+    const usingChart = (showChordChart && !!currentSong.chord_chart) || (showTab && !!currentSong.tab_text);
     // Chart scrolling is duration-based; lyric-specific timed markers are not applied.
     const pauseMarkers = usingChart ? [] : parsePauseMarkers(currentSong.lyrics);
     
@@ -378,7 +380,7 @@ export default function Teleprompter() {
       }
       // Don't clear pauseTimeoutRef here - let the resume timeout complete
     };
-  }, [manualMode, stageView, stageLocked, stageMargin, isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, showChordChart, chartNotation, chordScale, fontSize, orientation]);
+  }, [manualMode, stageView, stageLocked, stageMargin, isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, showChordChart, showTab, chartNotation, chordScale, fontSize, orientation]);
 
   useEffect(() => {
     // Calculate total time for set list
@@ -580,7 +582,7 @@ export default function Teleprompter() {
     if (!window.confirm('Save this setlist, lyrics and chord charts on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.7.0');
+      const cache = await caches.open('stagehand-shell-v1.8.0');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       saveSnapshot(setlist, songs);
       toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');
@@ -1058,7 +1060,8 @@ export default function Teleprompter() {
   const currentSong = songs[currentIndex];
   const chartSourceKey = normalizeKey(currentSong.chart_key);
   const chartTargetKey = compatibleKeys(chartSourceKey, currentSong.key) ? normalizeKey(currentSong.key) : chartSourceKey;
-  const showingChart = showChordChart && !!currentSong.chord_chart;
+  const showingTab=showTab&&!!currentSong.tab_text;
+  const showingChart = !showingTab && showChordChart && !!currentSong.chord_chart;
   // Calculate pulse animation duration based on BPM
   const bpm = parseInt(currentSong?.tempo) || 120;
   const pulseDuration = 60 / bpm; // seconds per beat
@@ -1253,7 +1256,7 @@ export default function Teleprompter() {
               <span data-testid="song-position">
                 Song {currentIndex + 1} of {songs.length}
               </span>
-              {showingChart ? <span>CHART: {chartTargetKey || 'original key unspecified'}{chartNotation === 'numbers' ? ' · NASHVILLE' : ''}{currentSong.key && chartTargetKey !== normalizeKey(currentSong.key) ? ` (library: ${currentSong.key})` : ''}</span> : currentSong.key && <span>KEY: {currentSong.key}</span>}
+              {showingTab ? <span>TABLATURE · ORIGINAL FINGERING</span> : showingChart ? <span>CHART: {chartTargetKey || 'original key unspecified'}{chartNotation === 'numbers' ? ' · NASHVILLE' : ''}{currentSong.key && chartTargetKey !== normalizeKey(currentSong.key) ? ` (library: ${currentSong.key})` : ''}</span> : currentSong.key && <span>KEY: {currentSong.key}</span>}
               {currentSong.tempo && <span>BPM: {currentSong.tempo}</span>}
               {currentSong.duration && <span>DUR: {currentSong.duration}</span>}
             </div>
@@ -1306,7 +1309,7 @@ export default function Teleprompter() {
             <>
               {/* Lyrics Display */}
               <div className={`${orientStyles.lyrics} font-mono font-bold leading-snug whitespace-pre-wrap break-words hyphens-auto`}>
-                {showingChart ? (
+                {showingTab ? <TabView text={currentSong.tab_text} font={{small:18,medium:24,large:30,xlarge:36}[fontSize]||24}/> : showingChart ? (
                   <ChordChart source={currentSong.chord_chart} sourceKey={chartSourceKey} targetKey={chartTargetKey} mode={chartNotation} chordScale={chordScale} light={displayMode === 'daylight'} />
                 ) : currentSong.lyrics ? (
                   // Render lyrics with highlighted pause markers
@@ -1658,9 +1661,10 @@ export default function Teleprompter() {
             )}
           </div>
 
+          <div className="mb-4 pt-4 border-t border-zinc-800 text-sm text-zinc-300"><label className="flex gap-2 items-center"><input type="checkbox" checked={showTab} disabled={isPlaying||scrollPaused||isCountingIn||editMode} onChange={e=>{setShowTab(e.target.checked);if(e.target.checked)setShowChordChart(false);if(lyricsRef.current)lyricsRef.current.scrollTop=0;}}/> Show tablature when available</label><p className="text-xs text-zinc-400 mt-2">Preserves original fingering and spacing. Falls back to lyrics for songs without tabs. Timed lyric pauses do not apply.</p></div>
           {/* Optional chord chart display: settings are locked while scrolling. */}
           <div className="mb-4 pt-4 border-t border-zinc-800 space-y-3 text-sm text-zinc-300">
-            <label className="flex gap-2 items-center"><input type="checkbox" checked={showChordChart} disabled={isPlaying || scrollPaused || isCountingIn || editMode} onChange={e => { setShowChordChart(e.target.checked); if (lyricsRef.current) lyricsRef.current.scrollTop = 0; }} /> Show chord charts when available</label>
+            <label className="flex gap-2 items-center"><input type="checkbox" checked={showChordChart} disabled={isPlaying || scrollPaused || isCountingIn || editMode} onChange={e => { setShowChordChart(e.target.checked); if(e.target.checked)setShowTab(false); if (lyricsRef.current) lyricsRef.current.scrollTop = 0; }} /> Show chord charts when available</label>
             {showChordChart && <>
               <label className="flex flex-wrap gap-2 items-center">Notation <select className="bg-zinc-900 border border-zinc-700 p-2" value={chartNotation} disabled={isPlaying || scrollPaused || isCountingIn || editMode} onChange={e => setChartNotation(e.target.value)}><option value="chords">Chords</option><option value="numbers">Nashville numbers</option></select></label>
               <label className="flex flex-wrap gap-2 items-center">Chord size <input type="range" min="0.55" max="1.2" step="0.05" value={chordScale} disabled={isPlaying || scrollPaused || isCountingIn || editMode} onChange={e => setChordScale(Number(e.target.value))} /></label>

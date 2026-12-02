@@ -443,6 +443,7 @@ export default function SongEditor() {
               <a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="btn-secondary rounded-lg px-4 py-2 text-sm">Open chart editor ↗</a>
             </div>
           )}
+          {!isNew && <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"><div><h2 className="font-semibold">Tablature</h2><p className="text-sm text-zinc-400">Import a text tab without changing lyrics or chord charts.</p></div><button className="btn-secondary rounded-lg px-4 py-2" onClick={()=>{if(window.confirm('Open tab editor? Save any unsaved song changes first.'))navigate(`/tabs/${encodeURIComponent(id)}`);}}>Open tab editor</button></div>}
           {/* Lyrics Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">

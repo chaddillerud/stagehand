@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck, Guitar } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Archive, FileText, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck, Guitar } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 
@@ -22,8 +22,6 @@ export default function Dashboard() {
   const [selectedSongIds, setSelectedSongIds] = useState([]);
   const [importFile, setImportFile] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showRestoreModal, setShowRestoreModal] = useState(false);
-  const [restoreFile, setRestoreFile] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Keyboard shortcut listener
@@ -202,6 +200,8 @@ export default function Dashboard() {
         notes: song.notes || "",
         lyrics: song.lyrics || "",
         chord_chart: song.chord_chart || "",
+        tab_text: song.tab_text || "",
+        tab_source_url: song.tab_source_url || "",
         chart_key: song.chart_key || "",
         scroll_speed: song.scroll_speed || 1.0,
         auto_scroll: song.auto_scroll ?? true
@@ -226,72 +226,6 @@ export default function Dashboard() {
     } catch (error) {
       console.error("Error duplicating setlist:", error);
       toast.error("Failed to duplicate setlist");
-    }
-  };
-
-  const exportBackup = async () => {
-    try {
-      const [setlistsRes, songsRes] = await Promise.all([
-        axios.get(`${API}/setlists`),
-        axios.get(`${API}/songs`)
-      ]);
-
-      const backup = {
-        version: "1.0",
-        exported_at: new Date().toISOString(),
-        setlists: setlistsRes.data,
-        songs: songsRes.data
-      };
-
-      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `stagehand-backup-${new Date().toISOString().split('T')[0]}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      toast.success(`Backup created! ${setlistsRes.data.length} setlists, ${songsRes.data.length} songs`);
-    } catch (error) {
-      console.error("Error creating backup:", error);
-      toast.error("Failed to create backup");
-    }
-  };
-
-  const handleRestore = async () => {
-    if (!restoreFile) {
-      toast.error("Please select a backup file");
-      return;
-    }
-
-    try {
-      const text = await restoreFile.text();
-      const backup = JSON.parse(text);
-
-      if (!backup.version || !backup.songs || !backup.setlists) {
-        toast.error("Invalid backup file format");
-        return;
-      }
-
-      const confirmed = window.confirm(
-        `This will restore ${backup.songs.length} songs and ${backup.setlists.length} setlists.\n\nWarning: This will ADD to your existing data, not replace it.\n\nContinue?`
-      );
-
-      if (!confirmed) return;
-
-      // Use backend restore endpoint for reliable ID mapping
-      const response = await axios.post(`${API}/restore`, backup);
-      
-      await loadData();
-      setRestoreFile(null);
-      setShowRestoreModal(false);
-
-      toast.success(response.data.message);
-    } catch (error) {
-      console.error("Error restoring backup:", error);
-      toast.error("Failed to restore backup. Check file format.");
     }
   };
 
@@ -369,7 +303,9 @@ export default function Dashboard() {
                   { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
                   { label: "Rehearsals", path: "/rehearsals", icon: ClipboardCheck, description: "Rehearsals and band-specific song readiness" },
                   { label: "Charts", path: "/charts", icon: Guitar, description: "Chord charts, transposition and key reference" },
-                  { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" }
+                  { label: "Tabs", path: "/tabs", icon: FileText, description: "Import and view text tablature" },
+                  { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" },
+                  { label: "Backup", path: "/backup", icon: Archive, description: "Portable backup and recovery" }
                 ].map(({ label, path, icon: Icon, description }) => (
                   <button
                     key={path}
@@ -390,22 +326,6 @@ export default function Dashboard() {
                 className="text-zinc-500 hover:text-amber-400 transition-colors p-2"
               >
                 <HelpCircle size={20} strokeWidth={1.5} />
-              </button>
-              <button
-                data-testid="export-backup-btn"
-                onClick={exportBackup}
-                title="Back up songs and setlists, including charts (not audio, gigs or rehearsals)"
-                className="text-zinc-500 hover:text-white transition-colors p-2"
-              >
-                <Download size={20} strokeWidth={1.5} />
-              </button>
-              <button
-                data-testid="import-restore-btn"
-                onClick={() => setShowRestoreModal(true)}
-                title="Restore from backup"
-                className="text-zinc-500 hover:text-white transition-colors p-2"
-              >
-                <Upload size={20} strokeWidth={1.5} />
               </button>
               <button
                 data-testid="clear-all-data-btn"
@@ -899,51 +819,6 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Restore Modal */}
-      {showRestoreModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-zinc-900 border-2 border-purple-500 rounded-none p-8 max-w-md w-full">
-            <h3 className="text-2xl font-oswald font-bold uppercase mb-6 text-purple-400 flex items-center gap-2">
-              <FileJson size={24} strokeWidth={2} />
-              Restore Backup
-            </h3>
-            <p className="text-zinc-400 text-sm mb-4">
-              Upload a StageHand backup file (.json) to restore your songs and setlists.
-            </p>
-            <div className="bg-yellow-900/30 border border-yellow-600 p-3 rounded-none mb-4">
-              <p className="text-yellow-400 text-xs">
-                ⚠️ This will ADD songs and setlists to your library, not replace them. Audio, gig and rehearsal records are not included.
-              </p>
-            </div>
-            <input
-              data-testid="restore-file-input"
-              type="file"
-              accept=".json"
-              onChange={(e) => setRestoreFile(e.target.files[0])}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-none px-4 py-3 text-white file:mr-4 file:py-2 file:px-4 file:rounded-none file:border-0 file:bg-purple-600 file:text-white file:font-oswald file:uppercase file:font-bold file:cursor-pointer hover:file:bg-purple-700 mb-6"
-            />
-            <div className="flex gap-4">
-              <button
-                data-testid="restore-confirm"
-                onClick={handleRestore}
-                className="flex-1 rounded-none font-oswald uppercase tracking-wider font-bold bg-purple-600 text-white hover:bg-purple-700 transition-all active:scale-95 border-2 border-transparent px-6 py-3"
-              >
-                Restore
-              </button>
-              <button
-                data-testid="restore-cancel"
-                onClick={() => {
-                  setShowRestoreModal(false);
-                  setRestoreFile(null);
-                }}
-                className="flex-1 rounded-none font-oswald uppercase tracking-wider font-bold bg-zinc-800 text-white hover:bg-zinc-700 border-2 border-zinc-700 px-6 py-3"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

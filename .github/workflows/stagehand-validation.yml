@@ -18,6 +18,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m py_compile backend/server.py backend/build_version.py backend/gig_routes.py backend/rehearsal_routes.py tests/gig_smoke.py tests/rehearsal_smoke.py tests/chord_smoke.py
+      - run: python -m py_compile backend/backup_archive.py backend/backup_routes.py tests/backup_smoke.py
+      - run: python tests/test_backup_archive.py
+      - run: python -m py_compile backend/music_import_routes.py tests/music_import_smoke.py
       - run: node --check frontend/public/stagehand-sw.js
       - run: node --test frontend/tests/*.test.mjs
       - run: yarn install --frozen-lockfile --network-timeout 600000
@@ -45,6 +48,8 @@ jobs:
           python tests/gig_smoke.py
           python tests/rehearsal_smoke.py
           python tests/chord_smoke.py
+          python tests/music_import_smoke.py
+          python tests/backup_smoke.py
       - name: Check database outage handling
         run: |
           docker compose -p stagehand-validation -f compose.validation.yml stop mongodb
