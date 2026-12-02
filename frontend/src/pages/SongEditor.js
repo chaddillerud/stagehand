@@ -23,6 +23,7 @@ export default function SongEditor() {
   const [notes, setNotes] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [audioFile, setAudioFile] = useState("");
+  const [audioStatus, setAudioStatus] = useState("checking");
   const [loading, setLoading] = useState(!isNew);
   const [showFormatter, setShowFormatter] = useState(false);
   const [uploadingAudio, setUploadingAudio] = useState(false);
@@ -366,7 +367,7 @@ export default function SongEditor() {
                         <Music size={20} className="text-emerald-400" />
                       </div>
                       <div>
-                        <div className="text-white font-medium text-sm">Practice track ready</div>
+                        <div className="text-white font-medium text-sm">{audioStatus === 'ready' ? 'Practice track ready' : audioStatus === 'error' ? 'Recording unavailable — replace below' : 'Checking recording…'}</div>
                         <div className="text-xs text-zinc-500 font-mono truncate max-w-xs">{audioFile}</div>
                       </div>
                     </div>
@@ -382,10 +383,19 @@ export default function SongEditor() {
                   <audio
                     controls
                     className="w-full h-10 rounded"
-                    src={`${API}/audio/${audioFile}`}
+                    key={audioFile}
+                    preload="metadata"
+                    onLoadStart={() => setAudioStatus('checking')}
+                    onLoadedMetadata={() => setAudioStatus('ready')}
+                    onError={() => setAudioStatus('error')}
+                    src={`${API}/audio/${encodeURIComponent(audioFile)}`}
                   >
                     Your browser does not support the audio element.
                   </audio>
+                  <input ref={audioInputRef} type="file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*" onChange={handleAudioUpload} className="hidden" id="replace-audio" disabled={uploadingAudio}/>
+                  <label htmlFor="replace-audio" className={`mt-3 inline-block rounded border border-zinc-600 px-3 py-2 text-sm ${uploadingAudio ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}>
+                    {uploadingAudio ? 'Uploading…' : 'Replace practice recording'}
+                  </label>
                 </div>
               ) : (
                 <div className="border-2 border-dashed border-zinc-800 rounded-lg p-8 text-center hover:border-zinc-700 transition-colors">

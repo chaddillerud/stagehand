@@ -370,11 +370,7 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
     
-    # Delete old audio file if exists
-    if song.get('audio_file'):
-        old_path = AUDIO_STORAGE_DIR / song['audio_file']
-        if old_path.exists():
-            old_path.unlink()
+    # Preserve the previous recording during replacement. Orphans are retained for safety.
     
     # Generate unique filename
     audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}{file_ext}"
@@ -747,7 +743,9 @@ async def add_bulk_labels(input: BulkLabels):
     return {"matched": changed, "requested": len(set(input.song_ids))}
 
 # Include the router in the main app
+from gig_routes import build_gig_router
 app.include_router(api_router)
+app.include_router(build_gig_router(db))
 
 app.add_middleware(
     CORSMiddleware,

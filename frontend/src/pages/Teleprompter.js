@@ -655,7 +655,7 @@ export default function Teleprompter() {
     if (!window.confirm('Save this setlist and its lyrics on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.2.0');
+      const cache = await caches.open('stagehand-shell-v1.4.0');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       saveSnapshot(setlist, songs);
       toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');
@@ -1829,7 +1829,8 @@ export default function Teleprompter() {
                   <>
                     <audio
                       ref={audioRef}
-                      src={`${API}/audio/${currentSong.audio_file}`}
+                      src={`${API}/audio/${encodeURIComponent(currentSong.audio_file)}`}
+                      onError={() => toast.error("Practice track unavailable. Replace it in the Song Editor.")}
                       muted={audioMuted}
                       onEnded={() => {
                         // Auto-advance to next song when audio ends

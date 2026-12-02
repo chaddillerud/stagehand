@@ -7,6 +7,7 @@ import Teleprompter from "./pages/Teleprompter";
 import PrintSetlist from "./pages/PrintSetlist";
 import OfflinePlayer from "./pages/OfflinePlayer";
 import Repertoire from "./pages/Repertoire";
+import Gigs from "./pages/Gigs";
 import { Toaster } from "sonner";
 
 function App() {
@@ -17,6 +18,7 @@ function App() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />
+          <Route path="/gigs" element={<Gigs />} />
           <Route path="/offline" element={<OfflinePlayer />} />
           <Route path="/offline/:id" element={<OfflinePlayer />} />
           <Route path="/setlist/:id" element={<SetListEditor />} />

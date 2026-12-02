@@ -396,6 +396,7 @@ export default function Dashboard() {
         </div>
 
         <div className="flex flex-wrap gap-3 mb-6"><button className="btn-primary rounded-lg px-4 py-2" onClick={() => navigate('/repertoire')}>Repertoire &amp; setlist planner</button><button className="rounded-lg border border-zinc-700 px-4 py-2" onClick={() => navigate('/offline')}>Offline sets</button></div>
+        <div className="mb-6"><button className="btn-primary rounded-lg px-4 py-2" onClick={() => navigate('/gigs')}>Gigs &amp; performance history</button></div>
         {/* Set Lists Section */}
         <div className="mb-16">
           <div className="flex items-center justify-between mb-6">
