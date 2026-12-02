@@ -437,6 +437,12 @@ export default function SongEditor() {
             </div>
           )}
 
+          {!isNew && (
+            <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div><h2 className="font-semibold">Chord chart</h2><p className="text-sm text-zinc-400">Separate ChordPro source, transposition and print preview. Save any song edits before using them in the chart.</p></div>
+              <a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="btn-secondary rounded-lg px-4 py-2 text-sm">Open chart editor ↗</a>
+            </div>
+          )}
           {/* Lyrics Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">

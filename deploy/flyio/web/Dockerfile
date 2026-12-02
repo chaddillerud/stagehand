@@ -8,6 +8,8 @@ ENV REACT_APP_BACKEND_URL=""
 ENV CI=false
 
 RUN yarn install --network-timeout 600000
+ARG STAGEHAND_BUILD_SHA=unknown
+ENV REACT_APP_BUILD_SHA=${STAGEHAND_BUILD_SHA}
 RUN yarn build
 
 FROM python:3.11-slim-bookworm
@@ -28,6 +30,9 @@ COPY backend/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY backend/ /app/backend/
+COPY frontend/src/buildInfo.json /app/backend/buildInfo.json
+ARG STAGEHAND_BUILD_SHA=unknown
+RUN printf '%s\n' "$STAGEHAND_BUILD_SHA" > /app/backend/build_sha.txt
 
 RUN mkdir -p /app/backend/audio_files /run/nginx
 

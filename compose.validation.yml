@@ -8,6 +8,8 @@ services:
     build:
       context: .
       dockerfile: deploy/flyio/web/Dockerfile
+      args:
+        STAGEHAND_BUILD_SHA: ${STAGEHAND_BUILD_SHA:-unknown}
     environment:
       MONGO_URL: mongodb://mongodb:27017
       DB_NAME: stagehand_validation_only

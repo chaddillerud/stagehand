@@ -1,5 +1,6 @@
 from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from build_version import build_version
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -51,6 +52,8 @@ class LyricRevision(BaseModel):
     saved_at: datetime
 
 class Song(BaseModel):
+    chord_chart: str = Field(default="", max_length=100000)
+    chart_key: str = Field(default="", max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: List[str] = Field(default_factory=list, max_length=30)
     tags: List[str] = Field(default_factory=list, max_length=50)
     tuning: str = Field(default="", max_length=100)
@@ -77,6 +80,8 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
+    chord_chart: str = Field(default="", max_length=100000)
+    chart_key: str = Field(default="", max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: List[str] = Field(default_factory=list, max_length=30)
     tags: List[str] = Field(default_factory=list, max_length=50)
     tuning: str = Field(default="", max_length=100)
@@ -97,6 +102,8 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
+    chord_chart: Optional[str] = Field(default=None, max_length=100000)
+    chart_key: Optional[str] = Field(default=None, max_length=8, pattern=r"^$|^[A-G][#b]?m?$")
     bands: Optional[List[str]] = Field(default=None, max_length=30)
     tags: Optional[List[str]] = Field(default=None, max_length=50)
     tuning: Optional[str] = Field(default=None, max_length=100)
@@ -741,6 +748,10 @@ async def add_bulk_labels(input: BulkLabels):
         result = await db.songs.update_one({"$and": conditions}, updates)
         changed += result.matched_count
     return {"matched": changed, "requested": len(set(input.song_ids))}
+
+@api_router.get("/version")
+async def application_version():
+    return JSONResponse(build_version(), headers={"Cache-Control": "no-store"})
 
 # Include the router in the main app
 from gig_routes import build_gig_router

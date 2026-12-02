@@ -5,6 +5,7 @@ export function saveSnapshot(setlist, songs, target = storage()) {
   if (!setlist?.id || !Array.isArray(songs) || !songs.length) throw new Error('Empty setlist');
   const record = { version: 1, id: setlist.id, name: setlist.name, savedAt: new Date().toISOString(), songs: songs.map(s => ({
     id: s.id, name: s.name, artist: s.artist, key: s.key, tempo: s.tempo, duration: s.duration, notes: s.notes, lyrics: s.lyrics,
+    chord_chart: s.chord_chart, chart_key: s.chart_key,
     auto_scroll: s.auto_scroll, scroll_speed: s.scroll_speed, scroll_speeds: s.scroll_speeds,
   })) };
   target.setItem(PREFIX + record.id, JSON.stringify(record));

@@ -182,7 +182,7 @@ export default function SetListEditor() {
             />
           </div>
 
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               data-testid="save-setlist-btn"
               onClick={saveSetList}
@@ -207,6 +207,7 @@ export default function SetListEditor() {
               <Play size={20} strokeWidth={2.5} />
               Open Teleprompter
             </button>
+            <a href={`/charts?setlist=${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-zinc-700 px-3 py-2 text-sm self-center" title="Print key reference for the last saved setlist">Key sheet ↗</a>
           </div>
         </div>
 

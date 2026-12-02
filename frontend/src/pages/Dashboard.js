@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck, Guitar } from "lucide-react";
 import { toast } from "sonner";
+import BuildVersion from "../components/BuildVersion";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -200,6 +201,8 @@ export default function Dashboard() {
         duration: song.duration || "",
         notes: song.notes || "",
         lyrics: song.lyrics || "",
+        chord_chart: song.chord_chart || "",
+        chart_key: song.chart_key || "",
         scroll_speed: song.scroll_speed || 1.0,
         auto_scroll: song.auto_scroll ?? true
       };
@@ -355,7 +358,8 @@ export default function Dashboard() {
                 <h1 className="text-4xl md:text-5xl font-oswald font-bold tracking-tight">
                   <span className="brand-gradient">STAGEHAND</span>
                 </h1>
-                <p className="text-zinc-500 text-sm">Setlist Maker & Lyric Teleprompter</p>
+                <p className="text-zinc-500 text-sm">Live Performance Management</p>
+                <BuildVersion />
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -364,6 +368,7 @@ export default function Dashboard() {
                   { label: "Repertoire", path: "/repertoire", icon: Library, description: "Repertoire and setlist planner" },
                   { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
                   { label: "Rehearsals", path: "/rehearsals", icon: ClipboardCheck, description: "Rehearsals and band-specific song readiness" },
+                  { label: "Charts", path: "/charts", icon: Guitar, description: "Chord charts, transposition and key reference" },
                   { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" }
                 ].map(({ label, path, icon: Icon, description }) => (
                   <button
@@ -389,7 +394,7 @@ export default function Dashboard() {
               <button
                 data-testid="export-backup-btn"
                 onClick={exportBackup}
-                title="Backup all data"
+                title="Back up songs and setlists, including charts (not audio, gigs or rehearsals)"
                 className="text-zinc-500 hover:text-white transition-colors p-2"
               >
                 <Download size={20} strokeWidth={1.5} />
@@ -907,7 +912,7 @@ export default function Dashboard() {
             </p>
             <div className="bg-yellow-900/30 border border-yellow-600 p-3 rounded-none mb-4">
               <p className="text-yellow-400 text-xs">
-                ⚠️ This will ADD data to your library, not replace it. Setlists will be created empty.
+                ⚠️ This will ADD songs and setlists to your library, not replace them. Audio, gig and rehearsal records are not included.
               </p>
             </div>
             <input
