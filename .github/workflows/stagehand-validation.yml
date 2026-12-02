@@ -10,16 +10,16 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '20'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: python -m py_compile backend/server.py
       - run: node --check frontend/public/stagehand-sw.js
-      - run: node --test frontend/tests/offline.test.mjs
+      - run: node --test frontend/tests/*.test.mjs
       - run: yarn install --frozen-lockfile --network-timeout 600000
         working-directory: frontend
       - run: yarn build
@@ -27,3 +27,25 @@ jobs:
         env:
           CI: 'false'
           REACT_APP_BACKEND_URL: ''
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Start isolated application
+        run: docker compose -p stagehand-validation -f compose.validation.yml up --build -d
+      - name: API and restore smoke checks
+        run: python tests/runtime_smoke.py
+      - name: Check database outage handling
+        run: |
+          docker compose -p stagehand-validation -f compose.validation.yml stop mongodb
+          python tests/runtime_smoke.py --database-down
+      - name: Collect failure logs
+        if: failure()
+        run: docker compose -p stagehand-validation -f compose.validation.yml logs --tail=100
+      - name: Stop disposable validation environment
+        if: always()
+        run: docker compose -p stagehand-validation -f compose.validation.yml down -v

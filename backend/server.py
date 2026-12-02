@@ -46,7 +46,19 @@ api_router = APIRouter(prefix="/api")
 
 
 # Define Models
+class LyricRevision(BaseModel):
+    lyrics: str = Field(max_length=100000)
+    saved_at: datetime
+
 class Song(BaseModel):
+    bands: List[str] = Field(default_factory=list, max_length=30)
+    tags: List[str] = Field(default_factory=list, max_length=50)
+    tuning: str = Field(default="", max_length=100)
+    capo: str = Field(default="", max_length=30)
+    time_signature: str = Field(default="", max_length=30)
+    readiness: str = Field(default="unrated", max_length=30)
+    arrangement_of: str = Field(default="", max_length=100)
+    lyric_history: List[LyricRevision] = Field(default_factory=list, max_length=10)
     model_config = ConfigDict(extra="ignore")
     
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -65,6 +77,13 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
+    bands: List[str] = Field(default_factory=list, max_length=30)
+    tags: List[str] = Field(default_factory=list, max_length=50)
+    tuning: str = Field(default="", max_length=100)
+    capo: str = Field(default="", max_length=30)
+    time_signature: str = Field(default="", max_length=30)
+    readiness: str = Field(default="unrated", max_length=30)
+    arrangement_of: str = Field(default="", max_length=100)
     name: str
     artist: Optional[str] = ""
     key: Optional[str] = ""
@@ -78,6 +97,12 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
+    bands: Optional[List[str]] = Field(default=None, max_length=30)
+    tags: Optional[List[str]] = Field(default=None, max_length=50)
+    tuning: Optional[str] = Field(default=None, max_length=100)
+    capo: Optional[str] = Field(default=None, max_length=30)
+    time_signature: Optional[str] = Field(default=None, max_length=30)
+    readiness: Optional[str] = Field(default=None, max_length=30)
     name: Optional[str] = None
     artist: Optional[str] = None
     key: Optional[str] = None
@@ -91,6 +116,10 @@ class SongUpdate(BaseModel):
     auto_scroll: Optional[bool] = None
 
 class SetList(BaseModel):
+    band: str = Field(default="", max_length=100)
+    venue: str = Field(default="", max_length=200)
+    gig_date: str = Field(default="", max_length=30)
+    show_notes: str = Field(default="", max_length=4000)
     model_config = ConfigDict(extra="ignore")
     
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -100,10 +129,18 @@ class SetList(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SetListCreate(BaseModel):
+    band: str = Field(default="", max_length=100)
+    venue: str = Field(default="", max_length=200)
+    gig_date: str = Field(default="", max_length=30)
+    show_notes: str = Field(default="", max_length=4000)
     name: str
     song_ids: Optional[List[str]] = []
 
 class SetListUpdate(BaseModel):
+    band: Optional[str] = Field(default=None, max_length=100)
+    venue: Optional[str] = Field(default=None, max_length=200)
+    gig_date: Optional[str] = Field(default=None, max_length=30)
+    show_notes: Optional[str] = Field(default=None, max_length=4000)
     name: Optional[str] = None
     song_ids: Optional[List[str]] = None
 
@@ -116,7 +153,7 @@ class AudioTranscribeRequest(BaseModel):
 # Song Routes
 @api_router.post("/songs", response_model=Song, status_code=201)
 async def create_song(input: SongCreate):
-    song_dict = input.model_dump()
+    song_dict = input.model_dump(exclude_none=True)
     song_obj = Song(**song_dict)
     
     doc = song_obj.model_dump()
@@ -128,7 +165,7 @@ async def create_song(input: SongCreate):
 
 @api_router.get("/songs", response_model=List[Song])
 async def get_songs():
-    songs = await db.songs.find({}, {"_id": 0}).to_list(1000)
+    songs = await db.songs.find({}, {"_id": 0}).to_list(length=None)
     
     for song in songs:
         if isinstance(song['created_at'], str):
@@ -160,7 +197,16 @@ async def update_song(song_id: str, input: SongUpdate):
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
-        await db.songs.update_one({"id": song_id}, {"$set": update_data})
+        query = {"id": song_id}
+        update = {"$set": update_data}
+        if "lyrics" in update_data and update_data["lyrics"] != song.get("lyrics", ""):
+            previous = song.get("lyrics", "")
+            query["lyrics"] = previous if "lyrics" in song else {"$exists": False}
+            if isinstance(previous, str) and len(previous) <= 100000:
+                update["$push"] = {"lyric_history": {"$each": [{"lyrics": previous, "saved_at": update_data["updated_at"]}], "$slice": -10}}
+        result = await db.songs.update_one(query, update)
+        if not result.matched_count:
+            raise HTTPException(status_code=409, detail="Song changed while saving; reload and retry")
     
     updated_song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if isinstance(updated_song['created_at'], str):
@@ -517,7 +563,7 @@ async def transcribe_audio_url(request: AudioTranscribeRequest):
 
 @api_router.post("/setlists", response_model=SetList, status_code=201)
 async def create_setlist(input: SetListCreate):
-    setlist_dict = input.model_dump()
+    setlist_dict = input.model_dump(exclude_none=True)
     setlist_obj = SetList(**setlist_dict)
     
     doc = setlist_obj.model_dump()
@@ -529,7 +575,7 @@ async def create_setlist(input: SetListCreate):
 
 @api_router.get("/setlists", response_model=List[SetList])
 async def get_setlists():
-    setlists = await db.setlists.find({}, {"_id": 0}).to_list(1000)
+    setlists = await db.setlists.find({}, {"_id": 0}).to_list(length=None)
     
     for setlist in setlists:
         if isinstance(setlist['created_at'], str):
@@ -556,7 +602,7 @@ async def get_setlist(setlist_id: str):
 async def get_performance_setlist(setlist_id: str):
     setlist = await get_setlist(setlist_id)
     ids = setlist.get("song_ids") or []
-    records = await db.songs.find({"id": {"$in": list(set(ids))}}, {"_id": 0}).to_list(length=None) if ids else []
+    records = await db.songs.find({"id": {"$in": list(set(ids))}}, {"_id": 0, "lyric_history": 0}).to_list(length=None) if ids else []
     by_id = {record["id"]: record for record in records}
     return {
         "setlist": SetList.model_validate(setlist),
@@ -601,71 +647,44 @@ class BackupData(BaseModel):
 
 @api_router.post("/restore")
 async def restore_backup(backup: BackupData):
-    """Restore songs and setlists from backup, mapping old IDs to new IDs"""
-    
-    song_id_map = {}  # old_id -> new_id
-    imported_songs = 0
-    imported_setlists = 0
-    
-    # Import songs and build ID mapping
-    for song_data in backup.songs:
-        old_id = song_data.get('id')
-        
-        # Create new song with new ID
-        new_song = Song(
-            name=song_data.get('name', 'Untitled'),
-            artist=song_data.get('artist', ''),
-            key=song_data.get('key', ''),
-            tempo=song_data.get('tempo', ''),
-            duration=song_data.get('duration', ''),
-            notes=song_data.get('notes', ''),
-            lyrics=song_data.get('lyrics', ''),
-            scroll_speed=song_data.get('scroll_speed', 1.0),
-            scroll_speeds=song_data.get('scroll_speeds') or {"small": 1.0, "medium": 1.0, "large": 1.0, "xlarge": 1.0},
-            auto_scroll=song_data.get('auto_scroll', True)
-        )
-        
-        doc = new_song.model_dump()
-        doc['created_at'] = doc['created_at'].isoformat()
-        doc['updated_at'] = doc['updated_at'].isoformat()
-        
-        await db.songs.insert_one(doc)
-        
-        # Map old ID to new ID
-        if old_id:
-            song_id_map[old_id] = new_song.id
-        
-        imported_songs += 1
-    
-    # Import setlists with mapped song IDs
-    for setlist_data in backup.setlists:
-        old_song_ids = setlist_data.get('song_ids', [])
-        
-        # Map old song IDs to new ones
-        new_song_ids = []
-        for old_id in old_song_ids:
-            new_id = song_id_map.get(old_id)
-            if new_id:
-                new_song_ids.append(new_id)
-        
-        new_setlist = SetList(
-            name=setlist_data.get('name', 'Untitled'),
-            song_ids=new_song_ids
-        )
-        
-        doc = new_setlist.model_dump()
-        doc['created_at'] = doc['created_at'].isoformat()
-        doc['updated_at'] = doc['updated_at'].isoformat()
-        
-        await db.setlists.insert_one(doc)
-        imported_setlists += 1
-    
-    return {
-        "message": f"Restored {imported_songs} songs and {imported_setlists} setlists",
-        "songs_imported": imported_songs,
-        "setlists_imported": imported_setlists,
-        "song_id_mappings": len(song_id_map)
-    }
+    """Validate first, then import as new records with remapped relationships."""
+    song_id_map = {}
+    pending = []
+    lists = []
+    try:
+        for raw in backup.songs:
+            old_id = raw.get("id")
+            if old_id is not None and (not isinstance(old_id, str) or (old_id and old_id in song_id_map)):
+                raise ValueError("Duplicate or invalid song ID")
+            values = {k: raw[k] for k in Song.model_fields if k in raw and raw[k] is not None}
+            for k in ("id", "created_at", "updated_at", "audio_file"):
+                values.pop(k, None)
+            values.setdefault("name", "Untitled")
+            song = Song(**values)
+            if old_id:
+                song_id_map[old_id] = song.id
+            pending.append(song)
+        for song in pending:
+            song.arrangement_of = song_id_map.get(song.arrangement_of, "")
+        for raw in backup.setlists:
+            values = {k: raw[k] for k in SetList.model_fields if k in raw and raw[k] is not None}
+            for k in ("id", "created_at", "updated_at"):
+                values.pop(k, None)
+            values.setdefault("name", "Untitled")
+            ids = values.get("song_ids", [])
+            if not isinstance(ids, list) or not all(isinstance(sid, str) for sid in ids):
+                raise ValueError("Invalid setlist song IDs")
+            values["song_ids"] = [song_id_map[sid] for sid in ids if sid in song_id_map]
+            lists.append(SetList(**values))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid backup records; no records imported") from exc
+    # Validation errors cannot cause partial imports; storage failures still can on standalone MongoDB.
+    if pending:
+        await db.songs.insert_many([s.model_dump(mode="json") for s in pending])
+    if lists:
+        await db.setlists.insert_many([s.model_dump(mode="json") for s in lists])
+    return {"message": f"Restored {len(pending)} songs and {len(lists)} setlists",
+            "songs_imported": len(pending), "setlists_imported": len(lists), "song_id_mappings": len(song_id_map)}
 
 @api_router.delete("/clear-all")
 async def clear_all_data():
@@ -690,6 +709,42 @@ async def health_check():
         raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "ok"}
 
+
+class VariantRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    band: str = Field(default="", max_length=100)
+
+class BulkLabels(BaseModel):
+    song_ids: List[str] = Field(min_length=1, max_length=100)
+    band: str = Field(default="", max_length=100)
+    tag: str = Field(default="", max_length=100)
+
+@api_router.post("/repertoire/variants/{song_id}", response_model=Song, status_code=201)
+async def create_variant(song_id: str, input: VariantRequest):
+    source = await get_song(song_id)
+    if not input.name.strip():
+        raise HTTPException(status_code=422, detail="Arrangement name is required")
+    values = {k: source[k] for k in SongCreate.model_fields if k in source and source[k] is not None}
+    values.update(name=input.name.strip(), audio_file="", arrangement_of=source.get("arrangement_of") or song_id)
+    values["bands"] = [input.band.strip()] if input.band.strip() else []
+    return await create_song(SongCreate(**values))
+
+@api_router.post("/repertoire/bulk-labels")
+async def add_bulk_labels(input: BulkLabels):
+    additions = {k: v.strip() for k, v in (("bands", input.band), ("tags", input.tag)) if v.strip()}
+    if not additions:
+        raise HTTPException(status_code=422, detail="Enter a band or tag")
+    # Atomic per-song additions, with limits respected even when several requests overlap.
+    changed = 0
+    for song_id in dict.fromkeys(input.song_ids):
+        updates = {"$set": {"updated_at": datetime.now(timezone.utc).isoformat()}, "$addToSet": additions}
+        conditions = [{"id": song_id}]
+        for field, value in additions.items():
+            limit = 30 if field == "bands" else 50
+            conditions.append({"$or": [{field: value}, {f"{field}.{limit-1}": {"$exists": False}}]})
+        result = await db.songs.update_one({"$and": conditions}, updates)
+        changed += result.matched_count
+    return {"matched": changed, "requested": len(set(input.song_ids))}
 
 # Include the router in the main app
 app.include_router(api_router)

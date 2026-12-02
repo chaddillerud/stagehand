@@ -1,0 +1,29 @@
+services:
+  mongodb:
+    image: mongo:6
+    volumes:
+      - validation_db:/data/db
+    networks: [validation]
+  web:
+    build:
+      context: .
+      dockerfile: deploy/flyio/web/Dockerfile
+    environment:
+      MONGO_URL: mongodb://mongodb:27017
+      DB_NAME: stagehand_validation_only
+      STAGEHAND_USERNAME: validation
+      STAGEHAND_PASSWORD: local-validation-only
+      STAGEHAND_ALLOW_CLEAR_ALL: 'false'
+      CORS_ORIGINS: http://127.0.0.1:18080
+      OPENAI_API_KEY: ''
+    depends_on: [mongodb]
+    ports:
+      - '127.0.0.1:18080:8080'
+    volumes:
+      - validation_audio:/app/backend/audio_files
+    networks: [validation]
+volumes:
+  validation_db:
+  validation_audio:
+networks:
+  validation:

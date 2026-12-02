@@ -43,7 +43,8 @@ export default function Dashboard() {
     const query = searchQuery.toLowerCase();
     return (
       song.name?.toLowerCase().includes(query) ||
-      song.artist?.toLowerCase().includes(query)
+      song.artist?.toLowerCase().includes(query) ||
+      [song.key,song.lyrics,song.notes,...(song.tags||[]),...(song.bands||[])].some(v => String(v||'').toLowerCase().includes(query))
     );
   });
 
@@ -394,6 +395,7 @@ export default function Dashboard() {
           </div>
         </div>
 
+        <div className="flex flex-wrap gap-3 mb-6"><button className="btn-primary rounded-lg px-4 py-2" onClick={() => navigate('/repertoire')}>Repertoire &amp; setlist planner</button><button className="rounded-lg border border-zinc-700 px-4 py-2" onClick={() => navigate('/offline')}>Offline sets</button></div>
         {/* Set Lists Section */}
         <div className="mb-16">
           <div className="flex items-center justify-between mb-6">

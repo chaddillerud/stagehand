@@ -75,9 +75,11 @@ export default function SetListEditor() {
         song_ids: songs.map(s => s.id)
       });
       toast.success("Set list saved!");
+      return true;
     } catch (error) {
       console.error("Error saving set list:", error);
       toast.error("Failed to save set list");
+      return false;
     }
   };
 
@@ -129,10 +131,11 @@ export default function SetListEditor() {
     setSongs(newSongs);
   };
 
-  const openTeleprompter = () => {
-    saveSetList();
-    const url = `/prompter/${id}`;
-    window.open(url, 'teleprompter', 'width=1200,height=800');
+  const openTeleprompter = async () => {
+    const popup = window.open('', '_blank', 'width=1200,height=800');
+    if (!popup) { toast.error('Allow pop-ups to open the teleprompter'); return; }
+    if (await saveSetList()) popup.location.href = `/prompter/${id}`;
+    else popup.close();
   };
 
   const openPrintView = () => {
