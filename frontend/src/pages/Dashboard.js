@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff } from "lucide-react";
 import { toast } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -344,8 +344,8 @@ export default function Dashboard() {
     <div className="min-h-screen p-4 md:p-8 lg:p-12">
       <div className="max-w-7xl mx-auto">
         {/* Header with Logo */}
-        <div className="mb-12">
-          <div className="flex items-center justify-between">
+        <div className="mb-8 border-b border-zinc-800 pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               {/* Logo */}
               <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-violet-600 rounded-lg flex items-center justify-center">
@@ -358,7 +358,25 @@ export default function Dashboard() {
                 <p className="text-zinc-500 text-sm">Setlist Maker & Lyric Teleprompter</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <nav aria-label="Stagehand navigation" className="flex flex-wrap items-center gap-1 border-r border-zinc-800 pr-3 mr-1">
+                {[
+                  { label: "Repertoire", path: "/repertoire", icon: Library, description: "Repertoire and setlist planner" },
+                  { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
+                  { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" }
+                ].map(({ label, path, icon: Icon, description }) => (
+                  <button
+                    key={path}
+                    type="button"
+                    onClick={() => navigate(path)}
+                    title={description}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-300 hover:text-amber-400 hover:bg-zinc-800 transition-colors"
+                  >
+                    <Icon size={18} strokeWidth={1.5} />
+                    {label}
+                  </button>
+                ))}
+              </nav>
               <button
                 data-testid="shortcuts-btn"
                 onClick={() => setShowShortcutsModal(true)}
@@ -395,8 +413,6 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-3 mb-6"><button className="btn-primary rounded-lg px-4 py-2" onClick={() => navigate('/repertoire')}>Repertoire &amp; setlist planner</button><button className="rounded-lg border border-zinc-700 px-4 py-2" onClick={() => navigate('/offline')}>Offline sets</button></div>
-        <div className="mb-6"><button className="btn-primary rounded-lg px-4 py-2" onClick={() => navigate('/gigs')}>Gigs &amp; performance history</button></div>
         {/* Set Lists Section */}
         <div className="mb-16">
           <div className="flex items-center justify-between mb-6">
