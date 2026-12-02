@@ -13,7 +13,15 @@ from datetime import datetime, timezone
 import aiohttp
 import tempfile
 import shutil
-from emergentintegrations.llm.openai import OpenAISpeechToText
+try:
+    from openai import AsyncOpenAI
+except ImportError:
+    class OpenAISpeechToText:
+        def __init__(self, *args, **kwargs):
+            raise HTTPException(
+                status_code=503,
+                detail="Audio transcription is not configured."
+            )
 from mutagen import File as AudioFile
 
 # Audio files storage directory
@@ -246,9 +254,9 @@ async def create_song_from_audio(file: UploadFile = File(...)):
     # Transcribe audio
     transcribed_lyrics = ""
     try:
-        stt = OpenAISpeechToText(api_key=os.getenv("EMERGENT_LLM_KEY"))
+        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         with open(audio_path, "rb") as audio_file:
-            response = await stt.transcribe(
+            response = await stt.audio.transcriptions.create(
                 file=audio_file,
                 model="whisper-1",
                 response_format="text"
@@ -345,9 +353,9 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
     transcribed_lyrics = None
     if transcribe:
         try:
-            stt = OpenAISpeechToText(api_key=os.getenv("EMERGENT_LLM_KEY"))
+            stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
             with open(audio_path, "rb") as audio_file:
-                response = await stt.transcribe(
+                response = await stt.audio.transcriptions.create(
                     file=audio_file,
                     model="whisper-1",
                     response_format="text"
@@ -457,8 +465,8 @@ async def transcribe_audio(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
     
     try:
-        # Initialize OpenAI STT with Emergent key
-        stt = OpenAISpeechToText(api_key=os.getenv("EMERGENT_LLM_KEY"))
+        # Initialize OpenAI transcription client
+        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         
         # Save to temp file
         with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp_file:
@@ -467,7 +475,7 @@ async def transcribe_audio(file: UploadFile = File(...)):
         
         # Transcribe
         with open(tmp_path, "rb") as audio_file:
-            response = await stt.transcribe(
+            response = await stt.audio.transcriptions.create(
                 file=audio_file,
                 model="whisper-1",
                 response_format="text"
@@ -568,7 +576,7 @@ async def transcribe_audio_url(request: AudioTranscribeRequest):
                         )
         
         # Initialize OpenAI STT
-        stt = OpenAISpeechToText(api_key=os.getenv("EMERGENT_LLM_KEY"))
+        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
         
         # Save to temp file
         with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp_file:
@@ -578,7 +586,7 @@ async def transcribe_audio_url(request: AudioTranscribeRequest):
         # Transcribe
         try:
             with open(tmp_path, "rb") as audio_file:
-                response = await stt.transcribe(
+                response = await stt.audio.transcriptions.create(
                     file=audio_file,
                     model="whisper-1",
                     response_format="text"
@@ -793,3 +801,4 @@ logger = logging.getLogger(__name__)
 @app.on_event("shutdown")
 async def shutdown_db_client():
     client.close()
+

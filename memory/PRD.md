@@ -90,7 +90,7 @@ Build a set list maker and lyric teleprompter for live performances. The app sho
 - **Backend**: FastAPI, Motor (async MongoDB)
 - **Database**: MongoDB
 - **Audio Processing**: mutagen (duration extraction)
-- **Transcription**: OpenAI Whisper (via Emergent LLM Key)
+- **Transcription**: OpenAI Whisper (via native OpenAI API)
 - **Audio Storage**: Local file storage (/app/backend/audio_files/)
 
 ## API Endpoints

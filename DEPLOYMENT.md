@@ -19,7 +19,7 @@ sudo chmod +x /usr/local/bin/docker-compose
 
 ### 2. Upload project files to VM
 
-Download the code from Emergent and upload to your VM via SCP:
+Clone the Stagehand repository and upload it to your VM via SCP:
 ```bash
 scp -r ./stagehand user@your-vm-ip:~/stagehand
 ```
@@ -29,7 +29,7 @@ scp -r ./stagehand user@your-vm-ip:~/stagehand
 ```bash
 cd ~/stagehand
 cp .env.example .env
-nano .env  # Add your EMERGENT_LLM_KEY
+nano .env  # Add your OPENAI_API_KEY
 ```
 
 ### 4. Build and Run
