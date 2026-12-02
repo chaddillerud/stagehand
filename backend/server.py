@@ -16,7 +16,7 @@ import shutil
 try:
     from openai import AsyncOpenAI
 except ImportError:
-    class OpenAISpeechToText:
+    class AsyncOpenAI:
         def __init__(self, *args, **kwargs):
             raise HTTPException(
                 status_code=503,
@@ -538,7 +538,12 @@ async def transcribe_audio_url(request: AudioTranscribeRequest):
                         detail="URL points to a webpage, not an audio file. Please provide a direct link to an audio file (e.g., https://example.com/song.mp3)"
                     )
                 
-                content = await resp.read()
+                chunks = bytearray()
+                async for chunk in resp.content.iter_chunked(65536):
+                    if len(chunks) + len(chunk) > 25 * 1024 * 1024:
+                        raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
+                    chunks.extend(chunk)
+                content = bytes(chunks)
                 
                 # Check file size
                 if len(content) > 25 * 1024 * 1024:
@@ -769,7 +774,9 @@ async def restore_backup(backup: BackupData):
 
 @api_router.delete("/clear-all")
 async def clear_all_data():
-    """Delete all songs and setlists"""
+    """Delete all songs and setlists only when explicitly enabled."""
+    if os.getenv("STAGEHAND_ALLOW_CLEAR_ALL", "false").lower() != "true":
+        raise HTTPException(status_code=403, detail="Bulk deletion is disabled by server configuration.")
     songs_result = await db.songs.delete_many({})
     setlists_result = await db.setlists.delete_many({})
     

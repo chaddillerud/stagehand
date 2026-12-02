@@ -72,6 +72,9 @@ export default function Teleprompter() {
 
   useEffect(() => {
     loadSetList();
+  }, [setlistId]);
+
+  useEffect(() => {
     
     // Start clock
     clockRef.current = setInterval(() => {
@@ -80,6 +83,7 @@ export default function Teleprompter() {
     
     // Keyboard shortcuts
     const handleKeyPress = (e) => {
+      if (e.repeat || e.target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName) || editMode) return;
       if (e.key === ' ' || e.key === 'Spacebar') {
         e.preventDefault();
         togglePlayPause();
@@ -103,9 +107,12 @@ export default function Teleprompter() {
     
     window.addEventListener('keydown', handleKeyPress);
     
+    let gamepadFrame;
+    let disposed = false;
     // Gamepad/Foot Pedal polling
     const pollGamepad = () => {
-      const gamepads = navigator.getGamepads();
+      if (disposed) return;
+      const gamepads = navigator.getGamepads?.();
       if (gamepads && gamepads.length > 0) {
         const gamepad = gamepads[0];
         if (gamepad) {
@@ -145,7 +152,7 @@ export default function Teleprompter() {
         }
       }
       
-      requestAnimationFrame(pollGamepad);
+      gamepadFrame = requestAnimationFrame(pollGamepad);
     };
     
     pollGamepad();
@@ -154,9 +161,38 @@ export default function Teleprompter() {
       if (clockRef.current) {
         clearInterval(clockRef.current);
       }
+      disposed = true;
+      cancelAnimationFrame(gamepadFrame);
       window.removeEventListener('keydown', handleKeyPress);
     };
-  }, [setlistId, isPlaying, currentIndex, showSettings]);
+  }, [setlistId, isPlaying, currentIndex, showSettings, songs, practiceMode, editMode, countIn, clickTrackEnabled]);
+
+  // Keep the display awake while the teleprompter is open, where supported.
+  useEffect(() => {
+    let disposed = false;
+    let lock = null;
+    let pending = false;
+    const acquire = async () => {
+      if (disposed || pending || !navigator.wakeLock || document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      pending = true;
+      try {
+        const nextLock = await navigator.wakeLock.request("screen");
+        if (disposed) await nextLock.release();
+        else lock = nextLock;
+      } catch (error) {
+        console.debug("Screen wake lock unavailable", error);
+      } finally {
+        pending = false;
+      }
+    };
+    acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", acquire);
+      if (lock && !lock.released) lock.release().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     if (isPlaying) {
