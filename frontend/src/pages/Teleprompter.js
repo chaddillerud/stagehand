@@ -27,6 +27,19 @@ import {
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
+// Only non-sensitive display preferences are saved across browser sessions.
+function readPreference(key, fallback, allowed) {
+  try {
+    const value = localStorage.getItem(`stagehand.display.${key}`);
+    return allowed.includes(value) ? value : fallback;
+  } catch { return fallback; }
+}
+
+function readSession(key) {
+  try { return JSON.parse(sessionStorage.getItem(key) || 'null'); }
+  catch { return null; }
+}
+
 export default function Teleprompter() {
   const { setlistId } = useParams();
   const [setlist, setSetlist] = useState(null);
@@ -37,11 +50,11 @@ export default function Teleprompter() {
   const [totalTime, setTotalTime] = useState(0);
   const [showControls, setShowControls] = useState(true);
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [displayMode, setDisplayMode] = useState('default'); // default, high-contrast, stage-red, daylight
-  const [orientation, setOrientation] = useState('landscape'); // landscape, portrait
+  const [displayMode, setDisplayMode] = useState(() => readPreference('displayMode', 'default', ['default', 'high-contrast', 'stage-red', 'daylight'])); // default, high-contrast, stage-red, daylight
+  const [orientation, setOrientation] = useState(() => readPreference('orientation', 'landscape', ['landscape', 'portrait'])); // landscape, portrait
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true); // Default ON
   const [scrollSpeed, setScrollSpeed] = useState(1.0); // 1.0 = 100% baseline
-  const [fontSize, setFontSize] = useState('large'); // small, medium, large, xlarge
+  const [fontSize, setFontSize] = useState(() => readPreference('fontSize', 'large', ['small', 'medium', 'large', 'xlarge'])); // small, medium, large, xlarge
   const [showSettings, setShowSettings] = useState(false);
   const [footPedalConnected, setFootPedalConnected] = useState(false);
   const [practiceMode, setPracticeMode] = useState(false); // Practice mode with audio playback
@@ -56,6 +69,9 @@ export default function Teleprompter() {
   const [editMode, setEditMode] = useState(false); // Edit lyrics on the fly
   const [editingLyrics, setEditingLyrics] = useState(""); // Temp lyrics while editing
   const [savingLyrics, setSavingLyrics] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [loadedSetlistId, setLoadedSetlistId] = useState(null);
+  const countInTimerRef = useRef(null);
   const timerRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
   const clockRef = useRef(null);
@@ -71,8 +87,33 @@ export default function Teleprompter() {
   const lastPauseMarkerRef = useRef(null); // Track which marker we last paused at
 
   useEffect(() => {
-    loadSetList();
+    const controller = new AbortController();
+    loadSetList(controller.signal);
+    return () => controller.abort();
   }, [setlistId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('stagehand.display.displayMode', displayMode);
+      localStorage.setItem('stagehand.display.orientation', orientation);
+      localStorage.setItem('stagehand.display.fontSize', fontSize);
+    } catch { /* storage may be unavailable */ }
+  }, [displayMode, orientation, fontSize]);
+
+  useEffect(() => {
+    if (loadedSetlistId !== setlistId || !songs[currentIndex]) return;
+    try {
+      sessionStorage.setItem(`stagehand.session.${setlistId}`, JSON.stringify({
+        songId: songs[currentIndex].id, index: currentIndex
+      }));
+    } catch { /* storage may be unavailable */ }
+  }, [setlistId, loadedSetlistId, currentIndex, songs]);
+
+  useEffect(() => () => {
+    clearInterval(countInTimerRef.current);
+    clearTimeout(controlsTimeoutRef.current);
+    clearTimeout(pauseTimeoutRef.current);
+  }, []);
 
   useEffect(() => {
     
@@ -112,13 +153,17 @@ export default function Teleprompter() {
     // Gamepad/Foot Pedal polling
     const pollGamepad = () => {
       if (disposed) return;
-      const gamepads = navigator.getGamepads?.();
-      if (gamepads && gamepads.length > 0) {
-        const gamepad = gamepads[0];
+      let gamepads;
+      try { gamepads = navigator.getGamepads?.(); } catch { gamepads = []; }
+      const connected = Array.from(gamepads || []).find(Boolean);
+      if (!connected) {
+        setFootPedalConnected(false);
+        gamepadRef.current = null;
+      }
+      if (connected) {
+        const gamepad = connected;
         if (gamepad) {
-          if (!footPedalConnected) {
-            setFootPedalConnected(true);
-          }
+          setFootPedalConnected(true);
           
           // Button 0 = Next
           if (gamepad.buttons[0] && gamepad.buttons[0].pressed) {
@@ -525,7 +570,15 @@ export default function Teleprompter() {
   };
 
   // Handle count-in before starting
+  const cancelCountIn = () => {
+    clearInterval(countInTimerRef.current);
+    countInTimerRef.current = null;
+    setIsCountingIn(false);
+    setCountInBeats(0);
+  };
+
   const doCountIn = (bpm, numBeats, callback) => {
+    cancelCountIn();
     if (!bpm || bpm <= 0 || numBeats <= 0) {
       callback();
       return;
@@ -542,9 +595,10 @@ export default function Teleprompter() {
     beatsRemaining--;
     setCountInBeats(beatsRemaining);
     
-    const countInterval = setInterval(() => {
+    countInTimerRef.current = setInterval(() => {
       if (beatsRemaining <= 0) {
-        clearInterval(countInterval);
+        clearInterval(countInTimerRef.current);
+        countInTimerRef.current = null;
         setIsCountingIn(false);
         setCountInBeats(0);
         callback();
@@ -575,23 +629,47 @@ export default function Teleprompter() {
     return () => stopClickTrack();
   }, [clickTrackEnabled, isPlaying, currentIndex, songs, isCountingIn]);
 
-  const loadSetList = async () => {
+  const loadSetList = async (signal) => {
+    setLoadError('');
+    setLoadedSetlistId(null);
+    setSetlist(null);
+    setSongs([]);
+    setIsPlaying(false);
+    setElapsedTime(0);
+    cancelCountIn();
     try {
-      const setlistRes = await axios.get(`${API}/setlists/${setlistId}`);
-      setSetlist(setlistRes.data);
-
-      const songsRes = await axios.get(`${API}/songs`);
-      const allSongs = songsRes.data;
-
-      const orderedSongs = [];
-      for (const songId of setlistRes.data.song_ids) {
-        const song = allSongs.find(s => s.id === songId);
-        if (song) orderedSongs.push(song);
-      }
+      const { data } = await axios.get(`${API}/setlists/${setlistId}/performance`, { signal, timeout: 15000 });
+      if (signal?.aborted) return;
+      const orderedSongs = data.songs;
+      const previousSession = readSession(`stagehand.session.${setlistId}`);
+      const savedIndex = previousSession?.index;
+      const match = orderedSongs[savedIndex]?.id === previousSession?.songId
+        ? savedIndex : orderedSongs.findIndex(song => song.id === previousSession?.songId);
+      setCurrentIndex(Number.isInteger(match) && match >= 0 ? match : 0);
+      setSetlist(data.setlist);
       setSongs(orderedSongs);
+      setLoadedSetlistId(setlistId);
+      if (data.missing_song_ids?.length) toast.warning('Some songs in this setlist are missing.');
     } catch (error) {
-      console.error("Error loading set list:", error);
+      if (signal?.aborted || axios.isCancel(error)) return;
+      setLoadError('Could not load the setlist. Check your connection and retry.');
+      console.error('Error loading set list:', error);
     }
+  };
+
+  const downloadEmergencySetlist = () => {
+    const content = [setlist.name, ...songs.map((song, index) =>
+      `${index + 1}. ${song.name}\nKey: ${song.key || '-'} | BPM: ${song.tempo || '-'} | Duration: ${song.duration || '-'}\n${song.notes || ''}\n\n${song.lyrics || '(No lyrics)'}\n`
+    )].join('\n\n========================================\n\n');
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'stagehand-emergency-setlist.txt';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success('Offline lyric sheet downloaded');
   };
 
   const handleMouseMove = () => {
@@ -614,7 +692,7 @@ export default function Teleprompter() {
   };
 
   const handleTouchEnd = (e) => {
-    if (!touchStartX.current || !touchStartY.current) return;
+    if (touchStartX.current === null || touchStartY.current === null) return;
 
     const touchEndX = e.changedTouches[0].clientX;
     const touchEndY = e.changedTouches[0].clientY;
@@ -678,6 +756,7 @@ export default function Teleprompter() {
   };
 
   const stop = () => {
+    cancelCountIn();
     setIsPlaying(false);
     setElapsedTime(0);
     setCurrentIndex(0);
@@ -719,6 +798,7 @@ export default function Teleprompter() {
   };
 
   const previous = () => {
+    cancelCountIn();
     if (currentIndex > 0) {
       setCurrentIndex(currentIndex - 1);
       // Reset scroll position for new song
@@ -734,6 +814,7 @@ export default function Teleprompter() {
   };
 
   const next = () => {
+    cancelCountIn();
     if (currentIndex < songs.length - 1) {
       setCurrentIndex(currentIndex + 1);
       // Reset scroll position for new song
@@ -885,7 +966,7 @@ export default function Teleprompter() {
     e.preventDefault();
     const dragIndex = parseInt(e.dataTransfer.getData('text/html'));
     
-    if (dragIndex === dropIndex) return;
+    if (!Number.isInteger(dragIndex) || dragIndex < 0 || dragIndex >= songs.length || dropIndex < 0 || dropIndex >= songs.length || dragIndex === dropIndex) return;
     
     const newSongs = [...songs];
     const draggedSong = newSongs[dragIndex];
@@ -1018,12 +1099,12 @@ export default function Teleprompter() {
 
   const orientStyles = getOrientationStyles();
 
-  if (!setlist || songs.length === 0) {
+  if (loadError || !setlist || songs.length === 0) {
     return (
       <div className="h-screen flex items-center justify-center bg-black text-white">
         <div className="text-center">
-          <div className="text-2xl font-mono mb-2">LOADING SET LIST...</div>
-          <div className="text-zinc-600 text-sm">Please wait</div>
+          <div className="text-2xl font-mono mb-2">{loadError || (setlist ? 'SET LIST IS EMPTY' : 'LOADING SET LIST...')}</div>
+          {(loadError || setlist) && <button className="p-3 border border-zinc-500" onClick={() => window.location.reload()}>Retry</button>}
         </div>
       </div>
     );
@@ -1106,6 +1187,7 @@ export default function Teleprompter() {
             </div>
           </div>
 
+          <button type="button" onClick={downloadEmergencySetlist} title="Download an offline lyric sheet" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline sheet</button>
           <button
             data-testid="settings-toggle"
             onClick={() => setShowSettings(!showSettings)}

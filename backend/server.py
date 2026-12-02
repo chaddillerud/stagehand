@@ -11,6 +11,7 @@ from typing import List, Optional
 import uuid
 from datetime import datetime, timezone
 import aiohttp
+import asyncio
 import tempfile
 import shutil
 try:
@@ -509,131 +510,11 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
 @api_router.post("/songs/transcribe-url", status_code=201)
 async def transcribe_audio_url(request: AudioTranscribeRequest):
-    """Download audio from URL and transcribe to lyrics"""
-    
-    if not request.url:
-        raise HTTPException(status_code=400, detail="URL is required")
-    
-    # Validate URL format
-    if not request.url.startswith(('http://', 'https://')):
-        raise HTTPException(status_code=400, detail="URL must start with http:// or https://")
-    
-    try:
-        # Download audio file
-        async with aiohttp.ClientSession() as session:
-            async with session.get(request.url, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                if resp.status != 200:
-                    raise HTTPException(
-                        status_code=400, 
-                        detail=f"Failed to download audio from URL. HTTP Status: {resp.status}. Make sure the URL is a direct link to an audio file, not a webpage."
-                    )
-                
-                # Check content type
-                content_type = resp.headers.get('content-type', '').lower()
-                
-                # Check if it's HTML (common mistake)
-                if 'text/html' in content_type or 'text/plain' in content_type:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="URL points to a webpage, not an audio file. Please provide a direct link to an audio file (e.g., https://example.com/song.mp3)"
-                    )
-                
-                chunks = bytearray()
-                async for chunk in resp.content.iter_chunked(65536):
-                    if len(chunks) + len(chunk) > 25 * 1024 * 1024:
-                        raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
-                    chunks.extend(chunk)
-                content = bytes(chunks)
-                
-                # Check file size
-                if len(content) > 25 * 1024 * 1024:
-                    raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
-                
-                # Check if content is too small (likely not audio)
-                if len(content) < 1024:  # Less than 1KB
-                    raise HTTPException(
-                        status_code=400,
-                        detail="File too small to be a valid audio file. Make sure the URL points directly to an audio file."
-                    )
-                
-                # Determine file extension from URL or content-type
-                if 'audio/mpeg' in content_type or 'audio/mp3' in content_type:
-                    file_ext = '.mp3'
-                elif 'audio/wav' in content_type or 'audio/x-wav' in content_type:
-                    file_ext = '.wav'
-                elif 'audio/mp4' in content_type or 'audio/m4a' in content_type:
-                    file_ext = '.m4a'
-                elif 'audio/webm' in content_type:
-                    file_ext = '.webm'
-                elif 'audio/ogg' in content_type:
-                    file_ext = '.ogg'
-                elif 'audio/flac' in content_type:
-                    file_ext = '.flac'
-                else:
-                    # Try to get from URL
-                    url_ext = os.path.splitext(request.url)[1].lower()
-                    if url_ext in ['.mp3', '.wav', '.m4a', '.mp4', '.mpeg', '.mpga', '.webm', '.ogg', '.flac']:
-                        file_ext = url_ext
-                    else:
-                        raise HTTPException(
-                            status_code=400,
-                            detail=f"Unable to determine audio format. Content-Type: {content_type}. URL must end with a supported audio extension (.mp3, .wav, .m4a, etc.)"
-                        )
-        
-        # Initialize OpenAI STT
-        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        
-        # Save to temp file
-        with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp_file:
-            tmp_file.write(content)
-            tmp_path = tmp_file.name
-        
-        # Transcribe
-        try:
-            with open(tmp_path, "rb") as audio_file:
-                response = await stt.audio.transcriptions.create(
-                    file=audio_file,
-                    model="whisper-1",
-                    response_format="text"
-                )
-        except Exception as transcribe_error:
-            # Clean up temp file
-            os.unlink(tmp_path)
-            error_msg = str(transcribe_error)
-            if "Invalid file format" in error_msg:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Invalid audio file format. The file must be a valid audio file in one of these formats: mp3, wav, m4a, mp4, mpeg, mpga, webm, ogg, flac. Make sure the URL points to a direct audio file, not a webpage or streaming service."
-                )
-            raise
-        
-        # Clean up temp file
-        os.unlink(tmp_path)
-        
-        # Extract text from response (handle both string and object)
-        if isinstance(response, str):
-            transcribed_text = response
-        else:
-            # If it's an object, try to get the text attribute
-            transcribed_text = getattr(response, 'text', str(response))
-        
-        # Create song with transcribed lyrics
-        song_data = SongCreate(
-            name=request.song_name or "Transcribed Song",
-            artist=request.artist or "",
-            lyrics=transcribed_text
-        )
-        
-        return await create_song(song_data)
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Transcription error: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+    """Download audio from URL and transcribe to lyrics."""
+    # Disabled until a destination-validating downloader is implemented.
+    raise HTTPException(status_code=403, detail="Remote audio downloads are disabled. Upload a local audio file instead.")
 
 
-# SetList Routes
 @api_router.post("/setlists", response_model=SetList, status_code=201)
 async def create_setlist(input: SetListCreate):
     setlist_dict = input.model_dump()
@@ -670,6 +551,19 @@ async def get_setlist(setlist_id: str):
         setlist['updated_at'] = datetime.fromisoformat(setlist['updated_at'])
     
     return setlist
+
+@api_router.get("/setlists/{setlist_id}/performance")
+async def get_performance_setlist(setlist_id: str):
+    setlist = await get_setlist(setlist_id)
+    ids = setlist.get("song_ids") or []
+    records = await db.songs.find({"id": {"$in": list(set(ids))}}, {"_id": 0}).to_list(length=None) if ids else []
+    by_id = {record["id"]: record for record in records}
+    return {
+        "setlist": SetList.model_validate(setlist),
+        "songs": [Song.model_validate(by_id[song_id]) for song_id in ids if song_id in by_id],
+        "missing_song_ids": [song_id for song_id in ids if song_id not in by_id],
+    }
+
 
 @api_router.put("/setlists/{setlist_id}", response_model=SetList)
 async def update_setlist(setlist_id: str, input: SetListUpdate):
@@ -727,6 +621,7 @@ async def restore_backup(backup: BackupData):
             notes=song_data.get('notes', ''),
             lyrics=song_data.get('lyrics', ''),
             scroll_speed=song_data.get('scroll_speed', 1.0),
+            scroll_speeds=song_data.get('scroll_speeds') or {"small": 1.0, "medium": 1.0, "large": 1.0, "xlarge": 1.0},
             auto_scroll=song_data.get('auto_scroll', True)
         )
         
@@ -785,6 +680,15 @@ async def clear_all_data():
         "songs_deleted": songs_result.deleted_count,
         "setlists_deleted": setlists_result.deleted_count
     }
+
+
+@app.get("/healthz", include_in_schema=False)
+async def health_check():
+    try:
+        await asyncio.wait_for(db.command("ping"), timeout=3)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok"}
 
 
 # Include the router in the main app
