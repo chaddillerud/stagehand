@@ -14,8 +14,13 @@ def main():
     request('GET', '/stagehand-icon-192.png', auth=False, raw=True)
     request('GET', '/api/songs', auth=False, expected=401, raw=True)
     band = request('POST', base+'/bands', {'name': marker, 'members':'Guitar / vocal'}, expected=201)
-    venue = request('POST', base+'/venues', {'name': marker, 'address':'Test address','sound':'Test PA'}, expected=201)
-    request('PUT', base+'/venues/'+venue['id'], {'name':marker+' edited','address':'Test address','sound':'Updated PA'})
+    request('POST', base+'/venues', {'name': marker, 'booking_email':'not-an-email'}, expected=422)
+    venue = request('POST', base+'/venues', {'name': marker, 'address':'Test address','sound':'Test PA','booking_email':'booking@example.com','booking_url':'https://example.com/book'}, expected=201)
+    assert venue['booking_email']=='booking@example.com'
+    edited = request('PUT', base+'/venues/'+venue['id'], {'name':marker+' edited','address':'Test address','sound':'Updated PA'})
+    assert edited['booking_email']=='booking@example.com'
+    assert edited['booking_url']=='https://example.com/book'
+    assert next(v for v in request('GET',base)['venues'] if v['id']==venue['id'])['booking_email']=='booking@example.com'
     a = request('POST','/api/songs',{'name':marker+' A','duration':'3:20'},expected=201)
     b = request('POST','/api/songs',{'name':marker+' B'},expected=201)
     sl = request('POST','/api/setlists',{'name':marker,'song_ids':[a['id'],b['id'],a['id']]},expected=201)

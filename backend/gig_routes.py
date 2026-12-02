@@ -25,6 +25,13 @@ class VenueInput(Input):
     name: str = Field(min_length=1, max_length=200)
     address: str = Field(default='', max_length=500)
     contact: str = Field(default='', max_length=500)
+    booking_email: str = Field(default='', max_length=254, pattern=r'^$|^[^\s@]+@[^\s@]+\.[^\s@]+$')
+    booking_contact: str = Field(default='', max_length=200)
+    booking_url: str = Field(default='', max_length=1000, pattern=r'^$|^https?://[^\s]+$')
+    website: str = Field(default='', max_length=1000, pattern=r'^$|^https?://[^\s]+$')
+    phone: str = Field(default='', max_length=100)
+    capacity: str = Field(default='', max_length=100)
+    venue_type: str = Field(default='', max_length=100)
     load_in: str = Field(default='', max_length=1000)
     stage: str = Field(default='', max_length=1000)
     sound: str = Field(default='', max_length=2000)
@@ -146,7 +153,7 @@ def build_gig_router(db):
 
     @router.put('/venues/{record_id}')
     async def edit_venue(record_id: str, data: VenueInput):
-        return await update_profile(venues, record_id, data.model_dump())
+        return await update_profile(venues, record_id, data.model_dump(exclude_unset=True))
 
     @router.post('/gigs', status_code=201)
     async def create_gig(data: GigInput):

@@ -12,7 +12,7 @@ const primary = `${button} bg-emerald-800 border-emerald-600`;
 const panel = 'rounded-xl border border-zinc-700 bg-zinc-950 p-4 space-y-4';
 const empty = {bands:[],venues:[],gigs:[]};
 const bandFields = [['name','Band name'],['members','Members / roles'],['notes','Notes']];
-const venueFields = [['name','Venue name'],['address','Address'],['contact','Contact / phone / email'],['load_in','Load-in instructions'],['stage','Stage dimensions / layout'],['sound','House PA / sound engineer'],['notes','Notes']];
+const venueFields = [['name','Venue name'],['address','Address'],['contact','Other contact / legacy details'],['booking_email','Booking email'],['booking_contact','Booking contact'],['booking_url','Booking form URL'],['website','Venue website'],['phone','Venue phone'],['capacity','Audience capacity / range'],['venue_type','Venue type'],['load_in','Load-in instructions'],['stage','Stage dimensions / layout'],['sound','House PA / sound engineer'],['notes','Notes']];
 const newGig = date=>({title:'',date,band_id:'',venue_id:'',doors:'',load_in:'',gap_seconds:15,notes:'',status:'scheduled',sets:[]});
 const message = err=>typeof err.response?.data?.detail==='string'?err.response.data.detail:err.message||'Request failed';
 
@@ -22,10 +22,13 @@ function Field({label,value,onChange,type='text',multiline=false,required=false}
 function ProfileEditor({kind,items,busy,onSave}) {
   const fields=kind==='bands'?bandFields:venueFields;
   const [draft,setDraft]=useState(null);
+  const [query,setQuery]=useState('');
+  const visibleItems=kind==='venues'?items.filter(item=>[item.name,item.address,item.booking_email,item.booking_contact,item.venue_type].some(v=>String(v||'').toLowerCase().includes(query.trim().toLowerCase()))):items;
   const start=item=>setDraft({id:item?.id||'',...Object.fromEntries(fields.map(([k])=>[k,item?.[k]||'']))});
   return <section className={panel}><div className="flex justify-between items-center"><h2 className="text-xl font-bold capitalize">{kind}</h2><button className={button} onClick={()=>start(null)}>New {kind==='bands'?'band':'venue'}</button></div>
-    <div className="space-y-2">{items.map(item=><div key={item.id} className="flex justify-between items-center gap-2 border-b border-zinc-800 pb-2"><div><strong>{item.name}</strong><div className="text-sm text-zinc-400 whitespace-pre-wrap">{item.address||item.members}</div></div><button className={button} onClick={()=>start(item)}>Edit</button></div>)}{!items.length&&<p className="text-zinc-400">No profiles yet.</p>}</div>
-    {draft&&<form className="space-y-3" onSubmit={async e=>{e.preventDefault();const {id,...data}=draft;if(await onSave(kind,id,data))setDraft(null);}}>{fields.map(([k,label])=><Field key={k} label={label} value={draft[k]} required={k==='name'} multiline={k!=='name'&&k!=='address'} onChange={v=>setDraft(d=>({...d,[k]:v}))}/>)}<div className="flex gap-2"><button disabled={busy} className={primary}>Save profile</button><button type="button" className={button} onClick={()=>setDraft(null)}>Cancel</button></div></form>}
+    {kind==='venues'&&<input className={input} aria-label="Search venues" placeholder="Search venues, cities, types or booking contacts" value={query} onChange={e=>setQuery(e.target.value)}/>}
+    <div className="space-y-2">{visibleItems.map(item=><div key={item.id} className="flex justify-between items-center gap-2 border-b border-zinc-800 pb-2"><div><strong>{item.name}</strong><div className="text-sm text-zinc-400 whitespace-pre-wrap">{item.address||item.members}</div>{item.booking_email&&<div className="text-sm text-zinc-300 break-all">{item.booking_email}</div>}</div><button className={button} onClick={()=>start(item)}>Edit</button></div>)}{!visibleItems.length&&<p className="text-zinc-400">{items.length?'No matching profiles.':'No profiles yet.'}</p>}</div>
+    {draft&&<form className="space-y-3" onSubmit={async e=>{e.preventDefault();const {id,...data}=draft;if(await onSave(kind,id,data))setDraft(null);}}>{fields.map(([k,label])=><Field key={k} label={label} value={draft[k]} required={k==='name'} type={k==='booking_email'?'email':(['website','booking_url'].includes(k)?'url':'text')} multiline={['contact','members','load_in','stage','sound','notes'].includes(k)} onChange={v=>setDraft(d=>({...d,[k]:v}))}/>)}<div className="flex gap-2"><button disabled={busy} className={primary}>Save profile</button><button type="button" className={button} onClick={()=>setDraft(null)}>Cancel</button></div></form>}
   </section>;
 }
 
