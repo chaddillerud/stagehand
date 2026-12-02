@@ -826,8 +826,8 @@ export default function Dashboard() {
                 <div className="space-y-2">
                   {[
                     { key: "Space", action: "Play / Pause" },
-                    { key: "→ or PageDown", action: "Next Song" },
-                    { key: "← or PageUp", action: "Previous Song" },
+                    { key: "→ or PageDown", action: "Next Song (legacy profile)" },
+                    { key: "← or PageUp", action: "Previous Song (legacy profile)" },
                     { key: "Home", action: "Start Set" },
                     { key: "Escape", action: "Stop" },
                     { key: "S", action: "Toggle Settings" },
@@ -884,7 +884,7 @@ export default function Dashboard() {
                   Bluetooth Foot Pedal
                 </h4>
                 <p className="text-xs text-zinc-600">
-                  Connect a Bluetooth gamepad/foot pedal. Button 1 = Next, Button 2 = Prev, Button 3 = Play/Pause
+                  Pair your Bluetooth page turner in system settings. In the teleprompter, select the iRig BlueTurn profile or configure and test your own pedal mappings. Settings also work offline.
                 </p>
               </div>
             </div>

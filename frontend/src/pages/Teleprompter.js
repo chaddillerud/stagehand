@@ -4,6 +4,10 @@ import axios from "axios";
 import { toast } from "sonner";
 import { saveSnapshot } from "../offlineStore.mjs";
 import ChordChart from "../components/ChordChart";
+import usePedalControls from "../components/usePedalControls";
+import PedalSettings from "../components/PedalSettings";
+import {isScroll,scrollElement} from "../pedals.mjs";
+import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
 import { 
   Play, 
@@ -15,7 +19,6 @@ import {
   ChevronRight,
   GripVertical,
   Settings,
-  Bluetooth,
   X,
   Monitor,
   Smartphone,
@@ -62,7 +65,11 @@ export default function Teleprompter() {
   const [showChordChart, setShowChordChart] = useState(false);
   const [chartNotation, setChartNotation] = useState('chords');
   const [chordScale, setChordScale] = useState(0.8);
-  const [footPedalConnected, setFootPedalConnected] = useState(false);
+  const [stageView,setStageView]=useState(false);
+  const [stageLocked,setStageLocked]=useState(false);
+  const [manualMode,setManualMode]=useState(false);
+  const [jumpOpen,setJumpOpen]=useState(false);
+  const [stageMargin,setStageMargin]=useState(()=>Number(readPreference('stageMargin','24',['12','24','48','72'])));
   const [practiceMode, setPracticeMode] = useState(false); // Practice mode with audio playback
   const [audioMuted, setAudioMuted] = useState(false);
   const [clickTrackEnabled, setClickTrackEnabled] = useState(false); // Click track / metronome
@@ -77,13 +84,11 @@ export default function Teleprompter() {
   const [savingLyrics, setSavingLyrics] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [loadedSetlistId, setLoadedSetlistId] = useState(null);
-  const controlActionsRef = useRef(null);
   const countInTimerRef = useRef(null);
   const timerRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
   const clockRef = useRef(null);
   const lyricsRef = useRef(null);
-  const gamepadRef = useRef(null);
   const touchStartX = useRef(null);
   const touchStartY = useRef(null);
   const autoScrollIntervalRef = useRef(null);
@@ -160,94 +165,7 @@ export default function Teleprompter() {
       setCurrentTime(new Date());
     }, 1000);
     
-    // Keyboard shortcuts
-    const handleKeyPress = (e) => {
-      if (e.repeat || e.target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName) || controlActionsRef.current?.editMode) return;
-      if (e.key === ' ' || e.key === 'Spacebar') {
-        e.preventDefault();
-        controlActionsRef.current?.togglePlayPause();
-      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        e.preventDefault();
-        controlActionsRef.current?.next();
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault();
-        controlActionsRef.current?.previous();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        controlActionsRef.current?.stop();
-      } else if (e.key === 'Home') {
-        e.preventDefault();
-        controlActionsRef.current?.start();
-      } else if (e.key === 's' || e.key === 'S') {
-        e.preventDefault();
-        setShowSettings(value => !value);
-      }
-    };
-    
-    window.addEventListener('keydown', handleKeyPress);
-    
-    let gamepadFrame;
-    let disposed = false;
-    // Gamepad/Foot Pedal polling
-    const pollGamepad = () => {
-      if (disposed) return;
-      let gamepads;
-      try { gamepads = navigator.getGamepads?.(); } catch { gamepads = []; }
-      const connected = Array.from(gamepads || []).find(Boolean);
-      if (!connected) {
-        setFootPedalConnected(false);
-        gamepadRef.current = null;
-      }
-      if (connected && !controlActionsRef.current?.editMode) {
-        const gamepad = connected;
-        if (gamepad) {
-          setFootPedalConnected(true);
-          
-          // Button 0 = Next
-          if (gamepad.buttons[0] && gamepad.buttons[0].pressed) {
-            if (!gamepadRef.current?.button0) {
-              controlActionsRef.current?.next();
-            }
-            gamepadRef.current = { ...gamepadRef.current, button0: true };
-          } else {
-            gamepadRef.current = { ...gamepadRef.current, button0: false };
-          }
-          
-          // Button 1 = Previous
-          if (gamepad.buttons[1] && gamepad.buttons[1].pressed) {
-            if (!gamepadRef.current?.button1) {
-              controlActionsRef.current?.previous();
-            }
-            gamepadRef.current = { ...gamepadRef.current, button1: true };
-          } else {
-            gamepadRef.current = { ...gamepadRef.current, button1: false };
-          }
-          
-          // Button 2 = Play/Pause
-          if (gamepad.buttons[2] && gamepad.buttons[2].pressed) {
-            if (!gamepadRef.current?.button2) {
-              controlActionsRef.current?.togglePlayPause();
-            }
-            gamepadRef.current = { ...gamepadRef.current, button2: true };
-          } else {
-            gamepadRef.current = { ...gamepadRef.current, button2: false };
-          }
-        }
-      }
-      
-      gamepadFrame = requestAnimationFrame(pollGamepad);
-    };
-    
-    pollGamepad();
-    
-    return () => {
-      if (clockRef.current) {
-        clearInterval(clockRef.current);
-      }
-      disposed = true;
-      cancelAnimationFrame(gamepadFrame);
-      window.removeEventListener('keydown', handleKeyPress);
-    };
+    return () => { if (clockRef.current) clearInterval(clockRef.current); };
   }, []);
 
   // Keep the display awake while the teleprompter is open, where supported.
@@ -310,7 +228,7 @@ export default function Teleprompter() {
     }
 
     // Early exit conditions
-    if (!autoScrollEnabled || !isPlaying || !lyricsRef.current || songs.length === 0 || scrollPaused) {
+    if (manualMode || !autoScrollEnabled || !isPlaying || !lyricsRef.current || songs.length === 0 || scrollPaused) {
       return;
     }
 
@@ -460,7 +378,7 @@ export default function Teleprompter() {
       }
       // Don't clear pauseTimeoutRef here - let the resume timeout complete
     };
-  }, [isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, showChordChart, chartNotation, chordScale, fontSize, orientation]);
+  }, [manualMode, stageView, stageLocked, stageMargin, isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, showChordChart, chartNotation, chordScale, fontSize, orientation]);
 
   useEffect(() => {
     // Calculate total time for set list
@@ -662,7 +580,7 @@ export default function Teleprompter() {
     if (!window.confirm('Save this setlist, lyrics and chord charts on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.6.0');
+      const cache = await caches.open('stagehand-shell-v1.7.0');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       saveSnapshot(setlist, songs);
       toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');
@@ -699,11 +617,13 @@ export default function Teleprompter() {
   };
 
   const handleTouchStart = (e) => {
+    if (stageLocked || showSettings || jumpOpen || editMode || e.target.closest?.('button,input,select,textarea,a')) {touchStartX.current=null;touchStartY.current=null;return;}
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
   };
 
   const handleTouchEnd = (e) => {
+    if (stageLocked || showSettings || jumpOpen || editMode) {touchStartX.current=null;touchStartY.current=null;return;}
     if (touchStartX.current === null || touchStartY.current === null) return;
 
     const touchEndX = e.changedTouches[0].clientX;
@@ -842,6 +762,7 @@ export default function Teleprompter() {
   };
 
   const skipTo = (index) => {
+    cancelCountIn();
     setCurrentIndex(index);
     // Reset scroll position for new song
     if (lyricsRef.current) {
@@ -1109,9 +1030,17 @@ export default function Teleprompter() {
     return sizes[size] || sizes.large;
   };
 
-  useEffect(() => {
-    controlActionsRef.current = { next, previous, start, stop, togglePlayPause, editMode };
-  });
+  useEffect(()=>{try{localStorage.setItem('stagehand.display.stageMargin',String(stageMargin));}catch{}},[stageMargin]);
+  const pedal=usePedalControls({enabled:!!setlist&&songs.length>0&&!loadError,blocked:editMode||jumpOpen,panelOpen:showSettings,onAction:(action,profile)=>{
+    if(isScroll(action)){scrollElement(lyricsRef.current,action,profile);return;}
+    if(action==='next')next();else if(action==='previous')previous();else if(action==='toggle')togglePlayPause();
+    else if(action==='manual'||(action==='stop'&&stageLocked))setManualMode(true);
+    else if(action==='faster')setScrollSpeed(v=>Math.min(3,Math.round((v+0.1)*10)/10));
+    else if(action==='slower')setScrollSpeed(v=>Math.max(0.5,Math.round((v-0.1)*10)/10));
+    else if(!stageLocked){if(action==='start')start();else if(action==='stop')stop();else if(action==='settings'){setStageView(false);setShowSettings(v=>!v);}}
+  }});
+  const enterStage=()=>{setShowSettings(false);setJumpOpen(false);setStageView(true);};
+  const unlockStage=()=>{setStageLocked(false);setStageView(false);setShowControls(true);};
 
   const orientStyles = getOrientationStyles();
 
@@ -1163,9 +1092,16 @@ export default function Teleprompter() {
         }
       `}</style>
 
+      {(stageView || stageLocked) && <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 border-b border-zinc-700 text-xs">
+        <span className="font-bold">{stageLocked?'LOCKED STAGE':'STAGE VIEW'} · {currentIndex+1}/{songs.length}</span>
+        <span className="flex-1 truncate">Next: {songs[currentIndex+1]?.name||'End of set'} {songs[currentIndex+1]?.key?` · ${songs[currentIndex+1].key}`:''} {songs[currentIndex+1]?.capo?` · Capo ${songs[currentIndex+1].capo}`:''}</span>
+        {manualMode&&<span className="font-bold">MANUAL</span>}
+        {!stageLocked&&<><button className="border rounded px-2 py-1" onClick={previous}>Prev</button><button className="border rounded px-2 py-1" onClick={next}>Next</button><button className="border rounded px-2 py-1" onClick={togglePlayPause}>{isPlaying?'Pause':'Play'}</button><button className="border rounded px-2 py-1" onClick={()=>setManualMode(v=>!v)}>{manualMode?'Resume auto-scroll':'Manual scroll'}</button><button className="border rounded px-2 py-1" onClick={()=>setStageLocked(true)}>Lock</button></>}
+        <button className="border rounded px-2 py-1" onClick={unlockStage}>{stageLocked?'Unlock':'Exit stage view'}</button>
+      </div>}
       {/* Header - Fixed */}
       <div 
-        className={`${styles.headerBg} backdrop-blur-sm border-b border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
+        className={`${stageView||stageLocked?'hidden':''} ${styles.headerBg} backdrop-blur-sm border-b border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
           showControls ? 'translate-y-0' : '-translate-y-full'
         }`}
       >
@@ -1208,6 +1144,9 @@ export default function Teleprompter() {
           <button type="button" onClick={prepareOffline} className="text-xs text-yellow-400 border border-zinc-700 p-2">Prepare offline</button>
           <a href="/offline" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline player</a>
           <button type="button" onClick={downloadEmergencySetlist} title="Download an offline lyric sheet" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline sheet</button>
+          {manualMode&&<span className="text-xs font-bold text-amber-400">MANUAL</span>}
+          <button type="button" disabled={editMode} onClick={enterStage} className="text-xs border border-zinc-700 p-2">Stage view</button>
+          <button type="button" disabled={editMode} onClick={()=>setJumpOpen(v=>!v)} className="text-xs border border-zinc-700 p-2">Jump to song</button>
           <button
             data-testid="settings-toggle"
             onClick={() => setShowSettings(!showSettings)}
@@ -1295,7 +1234,8 @@ export default function Teleprompter() {
       {/* Lyrics Display - Scrollable */}
       <div 
         ref={lyricsRef}
-        className="flex-1 overflow-y-auto p-8 md:p-16"
+        className="flex-1 min-h-0 overflow-y-auto"
+        style={{padding:stageMargin}}
         data-testid="lyrics-display"
       >
         <div className={`mx-auto ${orientation === 'portrait' ? 'max-w-4xl' : 'max-w-7xl'}`}>
@@ -1319,7 +1259,7 @@ export default function Teleprompter() {
             </div>
             
             {/* Edit Lyrics Button */}
-            {!editMode && (
+            {!editMode && !stageView && !stageLocked && (
               <button
                 data-testid="edit-lyrics-btn"
                 onClick={startEditing}
@@ -1405,8 +1345,9 @@ export default function Teleprompter() {
         </div>
       </div>
 
+      {jumpOpen&&!stageLocked&&<div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"><section role="dialog" aria-label="Jump to song" className="max-h-[80vh] overflow-y-auto bg-zinc-900 text-white border border-zinc-600 p-4 w-full max-w-lg rounded-lg"><div className="flex justify-between mb-3"><h2 className="font-bold">Set order</h2><button className="border px-3 py-1 rounded" onClick={()=>setJumpOpen(false)}>Close</button></div>{songs.map((song,index)=><button key={`${song.id}-${index}`} className={`block text-left w-full p-3 border-b border-zinc-700 ${index===currentIndex?'text-amber-400':''}`} onClick={()=>{skipTo(index);setJumpOpen(false);}}>{index+1}. {song.name} · {song.key||'Key TBD'}</button>)}</section></div>}
       {/* Settings Panel */}
-      {showSettings && (
+      {showSettings && !stageLocked && (
         <div className="fixed top-20 right-4 bg-zinc-900 border-2 border-yellow-400 rounded-none p-6 z-50 w-80 max-h-[calc(100vh-120px)] overflow-y-auto">
           <div className="flex items-center justify-between mb-4 sticky top-0 bg-zinc-900 pb-2 border-b border-zinc-800">
             <h3 className="text-xl font-oswald font-bold uppercase text-yellow-400">
@@ -1420,18 +1361,16 @@ export default function Teleprompter() {
             </button>
           </div>
 
-          {/* Foot Pedal Status */}
-          <div className="mb-6 p-3 bg-zinc-950 border border-zinc-800">
-            <div className="flex items-center gap-2 mb-2">
-              <Bluetooth size={16} className={footPedalConnected ? 'text-green-500' : 'text-zinc-600'} />
-              <span className="text-sm font-oswald uppercase">
-                {footPedalConnected ? 'Foot Pedal Connected' : 'No Foot Pedal Detected'}
-              </span>
-            </div>
-            <div className="text-xs text-zinc-500">
-              Connect Bluetooth foot pedal or gamepad
-            </div>
-          </div>
+          <PedalSettings pedal={pedal}/>
+          <section className="space-y-3 my-4 border border-zinc-700 p-3 text-zinc-300">
+            <h3 className="font-bold text-amber-400">Stage display</h3>
+            <label className="block text-sm">Display preset<select value="" className="block w-full bg-zinc-900 border border-zinc-600 p-2" disabled={isPlaying||isCountingIn||editMode||scrollPaused} onChange={e=>{const v=e.target.value;if(v==='floor'){setFontSize('xlarge');setOrientation('landscape');setDisplayMode('high-contrast');setStageMargin(24);}else if(v==='tablet'){setFontSize('medium');setOrientation('portrait');setDisplayMode('default');setStageMargin(12);}else if(v==='dark'){setFontSize('large');setOrientation('landscape');setDisplayMode('stage-red');setStageMargin(48);}}}><option value="">Choose a preset</option><option value="floor">Floor monitor / Raspberry Pi</option><option value="tablet">Portrait tablet</option><option value="dark">Dark stage</option></select></label>
+            <label className="block text-sm">Margins<select value={stageMargin} disabled={isPlaying||isCountingIn||editMode||scrollPaused} className="block w-full bg-zinc-900 border border-zinc-600 p-2" onChange={e=>setStageMargin(Number(e.target.value))}>{[12,24,48,72].map(n=><option key={n} value={n}>{n}px</option>)}</select></label>
+            <button className="border p-2 rounded text-sm" onClick={()=>setManualMode(v=>!v)}>{manualMode?'Resume auto-scroll':'Emergency manual scroll'}</button>
+            <button className="border p-2 rounded text-sm ml-1" disabled={editMode} onClick={enterStage}>Stage view</button>
+            <button className="border p-2 rounded text-sm" onClick={()=>{const promise=document.fullscreenElement?document.exitFullscreen?.():document.documentElement.requestFullscreen?.();promise?.catch(()=>toast.error('Fullscreen unavailable'));}}>Toggle fullscreen</button>
+            <p className="text-xs">Stagehand v{buildInfo.version} · {(process.env.REACT_APP_BUILD_SHA||'unknown').slice(0,7)}</p>
+          </section>
 
           {/* Display Mode Selection */}
           <div className="mb-4">
@@ -1798,7 +1737,7 @@ export default function Teleprompter() {
 
       {/* Controls - Fixed Bottom */}
       <div 
-        className={`${styles.controlsBg} backdrop-blur-sm border-t border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
+        className={`${stageView||stageLocked?'hidden':''} ${styles.controlsBg} backdrop-blur-sm border-t border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
           showControls ? 'translate-y-0' : 'translate-y-full'
         }`}
         data-testid="teleprompter-controls"
@@ -1812,7 +1751,7 @@ export default function Teleprompter() {
             <div className={`flex gap-2 pb-2 ${orientStyles.songNav}`}>
               {songs.map((song, index) => (
                 <button
-                  key={song.id}
+                  key={`${song.id}-${index}`}
                   data-testid={`skip-to-song-${index}`}
                   draggable
                   onDragStart={(e) => handleSongDragStart(e, index)}

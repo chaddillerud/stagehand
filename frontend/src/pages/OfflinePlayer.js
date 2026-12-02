@@ -4,6 +4,9 @@ import { listSnapshots, readSnapshot, deleteSnapshot, durationSeconds } from '..
 import ChordChart from '../components/ChordChart';
 import { normalizeKey, compatibleKeys } from '../chords.mjs';
 import buildInfo from '../buildInfo.json';
+import usePedalControls from '../components/usePedalControls';
+import PedalSettings from '../components/PedalSettings';
+import {isScroll,scrollElement} from '../pedals.mjs';
 
 export default function OfflinePlayer() {
   const { id } = useParams();
@@ -14,6 +17,9 @@ export default function OfflinePlayer() {
   const [speed, setSpeed] = useState(1);
   const [font, setFont] = useState(36);
   const [locked, setLocked] = useState(false);
+  const [pedalsOpen,setPedalsOpen]=useState(false);
+  const [manual,setManual]=useState(false);
+  const [restoredId,setRestoredId]=useState(null);
   const [showChart, setShowChart] = useState(false);
   const lyrics = useRef(null);
   const song = record?.songs[index];
@@ -24,10 +30,11 @@ export default function OfflinePlayer() {
   const duration = durationSeconds(song?.duration) || 180;
   const autoScroll = song?.auto_scroll !== false;
   const songId = song?.id;
-  useEffect(() => { setIndex(0); setPlaying(false); }, [id]);
+  useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=JSON.parse(sessionStorage.getItem(`stagehand.offline.session.${id}`)||'null');const snapshot=id?readSnapshot(id):null;if(snapshot?.songs[saved?.index]?.id===saved?.songId&&Number.isInteger(saved.index))restored=saved.index;}catch{}setIndex(restored);setRestoredId(id);}, [id]);
+  useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{sessionStorage.setItem(`stagehand.offline.session.${id}`,JSON.stringify({index,songId}));}catch{}},[id,index,songId,restoredId]);
   useEffect(() => { if (lyrics.current) lyrics.current.scrollTop = 0; }, [id, index]);
   useEffect(() => {
-    if (!playing || !songId || !autoScroll) return;
+    if (manual || !playing || !songId || !autoScroll) return;
     let frame, last, fractional = 0;
     const tick = now => {
       const el = lyrics.current;
@@ -41,19 +48,14 @@ export default function OfflinePlayer() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, songId, duration, autoScroll, speed, index, id]);
-  useEffect(() => {
-    if (!id || !count) return;
-    const handler = e => {
-      if (e.repeat || ['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target?.tagName)) return;
-      if (['ArrowRight','PageDown'].includes(e.key)) { e.preventDefault(); setIndex(i => Math.min(count-1, i+1)); }
-      else if (['ArrowLeft','PageUp'].includes(e.key)) { e.preventDefault(); setIndex(i => Math.max(0,i-1)); }
-      else if (e.key === ' ') { e.preventDefault(); setPlaying(p => !p); }
-      else if (e.key === 'Escape') setPlaying(false);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [id,count]);
+  }, [manual, playing, songId, duration, autoScroll, speed, index, id]);
+  const pedal=usePedalControls({enabled:!!id&&count>0,blocked:false,panelOpen:pedalsOpen,onAction:(action,profile)=>{
+    if(isScroll(action)){scrollElement(lyrics.current,action,profile);return;}
+    if(action==='next')setIndex(i=>Math.min(count-1,i+1));else if(action==='previous')setIndex(i=>Math.max(0,i-1));
+    else if(action==='toggle')setPlaying(v=>!v);else if(action==='manual'||(action==='stop'&&locked))setManual(true);
+    else if(action==='faster')setSpeed(v=>Math.min(3,Math.round((v+0.1)*10)/10));else if(action==='slower')setSpeed(v=>Math.max(0.5,Math.round((v-0.1)*10)/10));
+    else if(!locked){if(action==='stop')setPlaying(false);else if(action==='start'){setIndex(0);setPlaying(false);}else if(action==='settings')setPedalsOpen(v=>!v);}
+  }});
   useEffect(() => {
     if (!id) return;
     let disposed=false, pending=false, lock;
@@ -81,19 +83,22 @@ export default function OfflinePlayer() {
     <header className="p-3 border-b border-zinc-700 flex flex-wrap gap-3 items-center">
       {!locked && <Link to="/offline" className="text-yellow-400">Saved setlists</Link>}
       <span className="text-amber-400">OFFLINE COPY · {index+1}/{count}</span>
-      <button className={button} onClick={()=>setLocked(v=>!v)}>{locked?'Unlock':'Lock controls'}</button>
+      <button className={button} onClick={()=>{setLocked(v=>!v);setPedalsOpen(false);}}>{locked?'Unlock':'Lock controls'}</button>
+      {!locked&&<><button className={button} onClick={()=>setPedalsOpen(v=>!v)}>Pedals</button><button className={button} onClick={()=>setManual(v=>!v)}>{manual?'Resume auto-scroll':'Manual scroll'}</button></>}
+      {manual&&<span className="text-amber-400">MANUAL</span>}
       {!locked && <button className={button} onClick={()=>document.fullscreenElement?document.exitFullscreen?.().catch(()=>{}):document.documentElement.requestFullscreen?.().catch(()=>{})}>Fullscreen</button>}
     </header>
+    {pedalsOpen&&!locked&&<div className="fixed inset-0 z-50 bg-black/80 flex justify-center items-center p-4"><div role="dialog" aria-label="Pedal settings" className="bg-zinc-900 p-3 rounded max-h-[85vh] overflow-auto w-full max-w-md"><button className={button} onClick={()=>setPedalsOpen(false)}>Close settings</button><PedalSettings pedal={pedal}/></div></div>}
     <div className="p-3 border-b border-zinc-700"><h1 className="text-3xl font-bold">{song.name}</h1><p className="text-zinc-300">{[chartVisible ? `Chart key: ${chartTarget||'unspecified'}` : song.key && `Key: ${song.key}`,song.tempo && `BPM: ${song.tempo}`,song.duration].filter(Boolean).join(' · ')}</p>{song.notes && <p className="text-amber-300 whitespace-pre-wrap">{song.notes}</p>}</div>
     <div ref={lyrics} className="flex-1 min-h-0 overflow-auto p-4 whitespace-pre-wrap leading-relaxed" style={{fontSize:font}}>{chartVisible?<ChordChart source={song.chord_chart} sourceKey={chartKey} targetKey={chartTarget}/>:song.lyrics || '(No lyrics)'}</div>
     <footer className="p-3 border-t border-zinc-700">
       <p className="text-zinc-300 mb-2">Next: {record.songs[index+1]?.name || 'End of set'}</p>
-      <div className="flex flex-wrap items-center gap-2">
+      {!locked&&<div className="flex flex-wrap items-center gap-2">
         <button className={button} disabled={index===0} onClick={()=>setIndex(i=>i-1)}>Previous</button>
         <button className={button} onClick={()=>setPlaying(p=>!p)}>{playing?'Pause':'Scroll'}</button>
         <button className={button} disabled={index===count-1} onClick={()=>setIndex(i=>i+1)}>Next</button>
         {!locked && <><label className="flex gap-2 items-center"><input type="checkbox" checked={showChart} disabled={playing} onChange={e=>{setShowChart(e.target.checked);if(lyrics.current)lyrics.current.scrollTop=0;}}/> Charts when saved</label><label>Speed <input type="range" min="0.5" max="3" step="0.1" value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></label><label>Font <input type="range" min="22" max="72" value={font} onChange={e=>setFont(Number(e.target.value))}/></label></>}
-      </div>
+      </div>}
     </footer>
   </main>;
 }
