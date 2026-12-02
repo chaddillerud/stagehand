@@ -655,7 +655,7 @@ export default function Teleprompter() {
     if (!window.confirm('Save this setlist and its lyrics on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.4.0');
+      const cache = await caches.open('stagehand-shell-v1.5.0');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       saveSnapshot(setlist, songs);
       toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');

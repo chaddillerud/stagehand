@@ -746,6 +746,8 @@ async def add_bulk_labels(input: BulkLabels):
 from gig_routes import build_gig_router
 app.include_router(api_router)
 app.include_router(build_gig_router(db))
+from rehearsal_routes import build_rehearsal_router
+app.include_router(build_rehearsal_router(db))
 
 app.add_middleware(
     CORSMiddleware,

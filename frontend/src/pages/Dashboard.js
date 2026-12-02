@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Download, FileJson, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -363,6 +363,7 @@ export default function Dashboard() {
                 {[
                   { label: "Repertoire", path: "/repertoire", icon: Library, description: "Repertoire and setlist planner" },
                   { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
+                  { label: "Rehearsals", path: "/rehearsals", icon: ClipboardCheck, description: "Rehearsals and band-specific song readiness" },
                   { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" }
                 ].map(({ label, path, icon: Icon, description }) => (
                   <button

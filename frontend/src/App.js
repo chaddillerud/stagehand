@@ -8,6 +8,7 @@ import PrintSetlist from "./pages/PrintSetlist";
 import OfflinePlayer from "./pages/OfflinePlayer";
 import Repertoire from "./pages/Repertoire";
 import Gigs from "./pages/Gigs";
+import Rehearsals from "./pages/Rehearsals";
 import { Toaster } from "sonner";
 
 function App() {
@@ -19,6 +20,7 @@ function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />
           <Route path="/gigs" element={<Gigs />} />
+          <Route path="/rehearsals" element={<Rehearsals />} />
           <Route path="/offline" element={<OfflinePlayer />} />
           <Route path="/offline/:id" element={<OfflinePlayer />} />
           <Route path="/setlist/:id" element={<SetListEditor />} />
