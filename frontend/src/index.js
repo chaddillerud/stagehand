@@ -9,3 +9,7 @@ root.render(
     <App />
   </React.StrictMode>,
 );
+
+if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/stagehand-sw.js").catch(error => console.warn("Offline shell unavailable", error));
+}

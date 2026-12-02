@@ -1,10 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 export default function LyricFormatter({ lyrics, onApply, onClose, onApplyAndSave }) {
   const [formatMode, setFormatMode] = useState('chords-above');
-  const [preview, setPreview] = useState('');
 
   // Detect if text has chord notation
   const detectChords = (text) => {
@@ -144,10 +143,7 @@ export default function LyricFormatter({ lyrics, onApply, onClose, onApplyAndSav
     return text;
   };
 
-  // Update preview when mode changes or lyrics change
-  useEffect(() => {
-    setPreview(formatLyrics(lyrics, formatMode));
-  }, [formatMode, lyrics]);
+  const preview = formatLyrics(lyrics, formatMode);
 
   const handleFormatChange = (mode) => {
     setFormatMode(mode);

@@ -29,14 +29,12 @@ export default function SongEditor() {
   const [showTranscribeConfirm, setShowTranscribeConfirm] = useState(false);
 
   useEffect(() => {
-    if (!isNew) {
-      loadSong();
-    }
-  }, [id]);
-
+    const controller = new AbortController();
   const loadSong = async () => {
+    const signal = controller.signal;
     try {
-      const response = await axios.get(`${API}/songs/${id}`);
+      const response = await axios.get(`${API}/songs/${id}`, { signal });
+      if (signal.aborted) return;
       const song = response.data;
       setName(song.name);
       setArtist(song.artist || "");
@@ -48,11 +46,17 @@ export default function SongEditor() {
       setAudioFile(song.audio_file || "");
       setLoading(false);
     } catch (error) {
+      if (signal.aborted || axios.isCancel(error)) return;
       console.error("Error loading song:", error);
       toast.error("Failed to load song");
       setLoading(false);
     }
   };
+    if (!isNew) loadSong();
+    return () => controller.abort();
+  }, [id, isNew]);
+
+
 
   const handleAudioUpload = async (e) => {
     const file = e.target.files?.[0];

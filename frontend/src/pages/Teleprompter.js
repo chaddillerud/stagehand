@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import axios from "axios";
 import { toast } from "sonner";
+import { saveSnapshot } from "../offlineStore.mjs";
 import { 
   Play, 
   Pause, 
@@ -71,6 +72,7 @@ export default function Teleprompter() {
   const [savingLyrics, setSavingLyrics] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [loadedSetlistId, setLoadedSetlistId] = useState(null);
+  const controlActionsRef = useRef(null);
   const countInTimerRef = useRef(null);
   const timerRef = useRef(null);
   const controlsTimeoutRef = useRef(null);
@@ -83,10 +85,41 @@ export default function Teleprompter() {
   const audioRef = useRef(null);
   const audioContextRef = useRef(null);
   const clickIntervalRef = useRef(null);
+  const clickActionRef = useRef(null);
   const pauseTimeoutRef = useRef(null);
   const lastPauseMarkerRef = useRef(null); // Track which marker we last paused at
 
   useEffect(() => {
+    const loadSetList = async (signal) => {
+    setLoadError('');
+    setLoadedSetlistId(null);
+    setSetlist(null);
+    setSongs([]);
+    setIsPlaying(false);
+    setElapsedTime(0);
+    clearInterval(countInTimerRef.current);
+    countInTimerRef.current = null;
+    setIsCountingIn(false);
+    setCountInBeats(0);
+    try {
+      const { data } = await axios.get(`${API}/setlists/${setlistId}/performance`, { signal, timeout: 15000 });
+      if (signal?.aborted) return;
+      const orderedSongs = data.songs;
+      const previousSession = readSession(`stagehand.session.${setlistId}`);
+      const savedIndex = previousSession?.index;
+      const match = orderedSongs[savedIndex]?.id === previousSession?.songId
+        ? savedIndex : orderedSongs.findIndex(song => song.id === previousSession?.songId);
+      setCurrentIndex(Number.isInteger(match) && match >= 0 ? match : 0);
+      setSetlist(data.setlist);
+      setSongs(orderedSongs);
+      setLoadedSetlistId(setlistId);
+      if (data.missing_song_ids?.length) toast.warning('Some songs in this setlist are missing.');
+    } catch (error) {
+      if (signal?.aborted || axios.isCancel(error)) return;
+      setLoadError('Could not load the setlist. Check your connection and retry.');
+      console.error('Error loading set list:', error);
+    }
+  };
     const controller = new AbortController();
     loadSetList(controller.signal);
     return () => controller.abort();
@@ -124,25 +157,25 @@ export default function Teleprompter() {
     
     // Keyboard shortcuts
     const handleKeyPress = (e) => {
-      if (e.repeat || e.target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName) || editMode) return;
+      if (e.repeat || e.target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(e.target?.tagName) || controlActionsRef.current?.editMode) return;
       if (e.key === ' ' || e.key === 'Spacebar') {
         e.preventDefault();
-        togglePlayPause();
+        controlActionsRef.current?.togglePlayPause();
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
-        next();
+        controlActionsRef.current?.next();
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
-        previous();
+        controlActionsRef.current?.previous();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        stop();
+        controlActionsRef.current?.stop();
       } else if (e.key === 'Home') {
         e.preventDefault();
-        start();
+        controlActionsRef.current?.start();
       } else if (e.key === 's' || e.key === 'S') {
         e.preventDefault();
-        setShowSettings(!showSettings);
+        setShowSettings(value => !value);
       }
     };
     
@@ -160,7 +193,7 @@ export default function Teleprompter() {
         setFootPedalConnected(false);
         gamepadRef.current = null;
       }
-      if (connected) {
+      if (connected && !controlActionsRef.current?.editMode) {
         const gamepad = connected;
         if (gamepad) {
           setFootPedalConnected(true);
@@ -168,7 +201,7 @@ export default function Teleprompter() {
           // Button 0 = Next
           if (gamepad.buttons[0] && gamepad.buttons[0].pressed) {
             if (!gamepadRef.current?.button0) {
-              next();
+              controlActionsRef.current?.next();
             }
             gamepadRef.current = { ...gamepadRef.current, button0: true };
           } else {
@@ -178,7 +211,7 @@ export default function Teleprompter() {
           // Button 1 = Previous
           if (gamepad.buttons[1] && gamepad.buttons[1].pressed) {
             if (!gamepadRef.current?.button1) {
-              previous();
+              controlActionsRef.current?.previous();
             }
             gamepadRef.current = { ...gamepadRef.current, button1: true };
           } else {
@@ -188,7 +221,7 @@ export default function Teleprompter() {
           // Button 2 = Play/Pause
           if (gamepad.buttons[2] && gamepad.buttons[2].pressed) {
             if (!gamepadRef.current?.button2) {
-              togglePlayPause();
+              controlActionsRef.current?.togglePlayPause();
             }
             gamepadRef.current = { ...gamepadRef.current, button2: true };
           } else {
@@ -210,7 +243,7 @@ export default function Teleprompter() {
       cancelAnimationFrame(gamepadFrame);
       window.removeEventListener('keydown', handleKeyPress);
     };
-  }, [setlistId, isPlaying, currentIndex, showSettings, songs, practiceMode, editMode, countIn, clickTrackEnabled]);
+  }, []);
 
   // Keep the display awake while the teleprompter is open, where supported.
   useEffect(() => {
@@ -241,9 +274,14 @@ export default function Teleprompter() {
 
   useEffect(() => {
     if (isPlaying) {
+      const started = performance.now();
+      let reported = 0;
       timerRef.current = setInterval(() => {
-        setElapsedTime(prev => prev + 1);
-      }, 1000);
+        const elapsed = Math.floor((performance.now() - started) / 1000);
+        const delta = elapsed - reported;
+        reported = elapsed;
+        if (delta > 0) setElapsedTime(prev => prev + delta);
+      }, 250);
     } else {
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -539,28 +577,6 @@ export default function Teleprompter() {
     }
   };
 
-  // Start click track metronome
-  const startClickTrack = (bpm) => {
-    if (clickIntervalRef.current) {
-      clearInterval(clickIntervalRef.current);
-    }
-    
-    if (!bpm || bpm <= 0) return;
-    
-    const msPerBeat = 60000 / bpm;
-    let beatCount = 0;
-    
-    // Play first click immediately
-    playClick(true);
-    beatCount++;
-    
-    clickIntervalRef.current = setInterval(() => {
-      const isAccent = beatCount % 4 === 0;
-      playClick(isAccent);
-      beatCount++;
-    }, msPerBeat);
-  };
-
   // Stop click track
   const stopClickTrack = () => {
     if (clickIntervalRef.current) {
@@ -612,49 +628,38 @@ export default function Teleprompter() {
     }, msPerBeat);
   };
 
-  // Click track effect - start/stop based on playing state
-  useEffect(() => {
-    if (!clickTrackEnabled || !isPlaying || isCountingIn) {
-      stopClickTrack();
-      return;
-    }
-    
-    const currentSong = songs[currentIndex];
-    const bpm = currentSong?.tempo ? parseInt(currentSong.tempo) : 0;
-    
-    if (bpm > 0) {
-      startClickTrack(bpm);
-    }
-    
-    return () => stopClickTrack();
-  }, [clickTrackEnabled, isPlaying, currentIndex, songs, isCountingIn]);
+  useEffect(() => { clickActionRef.current = playClick; });
 
-  const loadSetList = async (signal) => {
-    setLoadError('');
-    setLoadedSetlistId(null);
-    setSetlist(null);
-    setSongs([]);
-    setIsPlaying(false);
-    setElapsedTime(0);
-    cancelCountIn();
+  // Keep one timer per playing song, and compensate for delayed callbacks.
+  const activeBpm = Number.parseInt(songs[currentIndex]?.tempo, 10);
+  useEffect(() => {
+    if (!clickTrackEnabled || !isPlaying || isCountingIn || !(activeBpm > 0)) return;
+    const period = 60000 / activeBpm;
+    let beat = 0;
+    let due = performance.now();
+    let timer;
+    const tick = () => {
+      const now = performance.now();
+      if (now - due >= period) { const skipped = Math.floor((now-due)/period); beat += skipped; due += skipped*period; }
+      try { clickActionRef.current?.(beat % 4 === 0); } catch (error) { console.debug("Click audio unavailable", error); }
+      beat++;
+      due += period;
+      timer = setTimeout(tick, Math.max(0,due-performance.now()));
+      clickIntervalRef.current = timer;
+    };
+    tick();
+    return () => { clearTimeout(timer); clickIntervalRef.current = null; };
+  }, [clickTrackEnabled, isPlaying, currentIndex, activeBpm, isCountingIn]);
+
+  const prepareOffline = async () => {
+    if (!window.confirm('Save this setlist and its lyrics on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
-      const { data } = await axios.get(`${API}/setlists/${setlistId}/performance`, { signal, timeout: 15000 });
-      if (signal?.aborted) return;
-      const orderedSongs = data.songs;
-      const previousSession = readSession(`stagehand.session.${setlistId}`);
-      const savedIndex = previousSession?.index;
-      const match = orderedSongs[savedIndex]?.id === previousSession?.songId
-        ? savedIndex : orderedSongs.findIndex(song => song.id === previousSession?.songId);
-      setCurrentIndex(Number.isInteger(match) && match >= 0 ? match : 0);
-      setSetlist(data.setlist);
-      setSongs(orderedSongs);
-      setLoadedSetlistId(setlistId);
-      if (data.missing_song_ids?.length) toast.warning('Some songs in this setlist are missing.');
-    } catch (error) {
-      if (signal?.aborted || axios.isCancel(error)) return;
-      setLoadError('Could not load the setlist. Check your connection and retry.');
-      console.error('Error loading set list:', error);
-    }
+      if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
+      const cache = await caches.open('stagehand-shell-v1.2.0');
+      if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
+      saveSnapshot(setlist, songs);
+      toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');
+    } catch (error) { toast.error(error.message || 'Unable to save offline copy'); }
   };
 
   const downloadEmergencySetlist = () => {
@@ -1097,6 +1102,10 @@ export default function Teleprompter() {
     return sizes[size] || sizes.large;
   };
 
+  useEffect(() => {
+    controlActionsRef.current = { next, previous, start, stop, togglePlayPause, editMode };
+  });
+
   const orientStyles = getOrientationStyles();
 
   if (loadError || !setlist || songs.length === 0) {
@@ -1187,6 +1196,8 @@ export default function Teleprompter() {
             </div>
           </div>
 
+          <button type="button" onClick={prepareOffline} className="text-xs text-yellow-400 border border-zinc-700 p-2">Prepare offline</button>
+          <a href="/offline" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline player</a>
           <button type="button" onClick={downloadEmergencySetlist} title="Download an offline lyric sheet" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline sheet</button>
           <button
             data-testid="settings-toggle"

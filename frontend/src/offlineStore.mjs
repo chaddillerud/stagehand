@@ -1,0 +1,36 @@
+// Explicit, device-local snapshots. No credentials, audio files or automatic API caching.
+export const PREFIX = 'stagehand.offline.v1.';
+const storage = () => window.localStorage;
+export function saveSnapshot(setlist, songs, target = storage()) {
+  if (!setlist?.id || !Array.isArray(songs) || !songs.length) throw new Error('Empty setlist');
+  const record = { version: 1, id: setlist.id, name: setlist.name, savedAt: new Date().toISOString(), songs: songs.map(s => ({
+    id: s.id, name: s.name, artist: s.artist, key: s.key, tempo: s.tempo, duration: s.duration, notes: s.notes, lyrics: s.lyrics,
+    auto_scroll: s.auto_scroll, scroll_speed: s.scroll_speed, scroll_speeds: s.scroll_speeds,
+  })) };
+  target.setItem(PREFIX + record.id, JSON.stringify(record));
+  return record;
+}
+export function readSnapshot(id, target) {
+  try {
+    target = target || storage();
+    const r = JSON.parse(target.getItem(PREFIX + id) || 'null');
+    return r?.version === 1 && r.id === id && Array.isArray(r.songs) && r.songs.length ? r : null;
+  } catch { return null; }
+}
+export function listSnapshots(target = storage()) {
+  const records = [];
+  for (let i = 0; i < target.length; i++) {
+    const key = target.key(i);
+    if (key?.startsWith(PREFIX)) {
+      const record = readSnapshot(key.slice(PREFIX.length), target);
+      if (record) records.push(record);
+    }
+  }
+  return records.sort((a,b) => b.savedAt.localeCompare(a.savedAt));
+}
+export function deleteSnapshot(id, target = storage()) { target.removeItem(PREFIX + id); }
+export function durationSeconds(value) {
+  if (!/^\d+:\d{2}$/.test(value || '')) return 0;
+  const [m,s] = value.split(':').map(Number);
+  return s < 60 ? m * 60 + s : 0;
+}

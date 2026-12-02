@@ -18,7 +18,37 @@ export default function SetListEditor() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
+  const loadData = async () => {
+    const signal = controller.signal;
+    try {
+      const [setlistRes, allSongsRes] = await Promise.all([
+        axios.get(`${API}/setlists/${id}`, { signal }),
+        axios.get(`${API}/songs`, { signal })
+      ]);
+      
+      if (signal.aborted) return;
+      setSetlist(setlistRes.data);
+      setName(setlistRes.data.name);
+      setAllSongs(allSongsRes.data);
+
+      // Load songs in order
+      const orderedSongs = [];
+      for (const songId of setlistRes.data.song_ids) {
+        const song = allSongsRes.data.find(s => s.id === songId);
+        if (song) orderedSongs.push(song);
+      }
+      setSongs(orderedSongs);
+      setLoading(false);
+    } catch (error) {
+      if (signal.aborted || axios.isCancel(error)) return;
+      console.error("Error loading data:", error);
+      toast.error("Failed to load set list");
+      setLoading(false);
+    }
+  };
     loadData();
+    return () => controller.abort();
   }, [id]);
 
   const calculateTotalTime = (songsList) => {
@@ -36,31 +66,7 @@ export default function SetListEditor() {
     return `${mins}:${String(secs).padStart(2, '0')}`;
   };
 
-  const loadData = async () => {
-    try {
-      const [setlistRes, allSongsRes] = await Promise.all([
-        axios.get(`${API}/setlists/${id}`),
-        axios.get(`${API}/songs`)
-      ]);
-      
-      setSetlist(setlistRes.data);
-      setName(setlistRes.data.name);
-      setAllSongs(allSongsRes.data);
 
-      // Load songs in order
-      const orderedSongs = [];
-      for (const songId of setlistRes.data.song_ids) {
-        const song = allSongsRes.data.find(s => s.id === songId);
-        if (song) orderedSongs.push(song);
-      }
-      setSongs(orderedSongs);
-      setLoading(false);
-    } catch (error) {
-      console.error("Error loading data:", error);
-      toast.error("Failed to load set list");
-      setLoading(false);
-    }
-  };
 
   const saveSetList = async () => {
     try {

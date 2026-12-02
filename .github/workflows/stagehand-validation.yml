@@ -1,0 +1,29 @@
+name: Stagehand validation
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m py_compile backend/server.py
+      - run: node --check frontend/public/stagehand-sw.js
+      - run: node --test frontend/tests/offline.test.mjs
+      - run: yarn install --frozen-lockfile --network-timeout 600000
+        working-directory: frontend
+      - run: yarn build
+        working-directory: frontend
+        env:
+          CI: 'false'
+          REACT_APP_BACKEND_URL: ''

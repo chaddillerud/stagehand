@@ -12,16 +12,16 @@ export default function PrintSetlist() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadSetList();
-  }, [id]);
-
+    const controller = new AbortController();
   const loadSetList = async () => {
+    const signal = controller.signal;
     try {
       const [setlistRes, allSongsRes] = await Promise.all([
-        axios.get(`${API}/setlists/${id}`),
-        axios.get(`${API}/songs`)
+        axios.get(`${API}/setlists/${id}`, { signal }),
+        axios.get(`${API}/songs`, { signal })
       ]);
       
+      if (signal.aborted) return;
       setSetlist(setlistRes.data);
       const allSongs = allSongsRes.data;
 
@@ -36,13 +36,19 @@ export default function PrintSetlist() {
 
       // Auto-print after load
       setTimeout(() => {
-        window.print();
+        if (!signal.aborted) window.print();
       }, 500);
     } catch (error) {
+      if (signal.aborted || axios.isCancel(error)) return;
       console.error("Error loading set list:", error);
       setLoading(false);
     }
   };
+    loadSetList();
+    return () => controller.abort();
+  }, [id]);
+
+
 
   const calculateTotalTime = () => {
     let totalSeconds = 0;

@@ -5,6 +5,7 @@ import SetListEditor from "./pages/SetListEditor";
 import SongEditor from "./pages/SongEditor";
 import Teleprompter from "./pages/Teleprompter";
 import PrintSetlist from "./pages/PrintSetlist";
+import OfflinePlayer from "./pages/OfflinePlayer";
 import { Toaster } from "sonner";
 
 function App() {
@@ -14,6 +15,8 @@ function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/offline" element={<OfflinePlayer />} />
+          <Route path="/offline/:id" element={<OfflinePlayer />} />
           <Route path="/setlist/:id" element={<SetListEditor />} />
           <Route path="/setlist/:id/print" element={<PrintSetlist />} />
           <Route path="/song/:id" element={<SongEditor />} />
