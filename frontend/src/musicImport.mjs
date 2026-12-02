@@ -10,6 +10,13 @@ export const sourceId=url=>ugSource(url).match(/-(\d+)$/)?.[1]||'';
 export function songSources(song){return [...new Set([song.tab_source_url,...(String(song.notes||'').match(/https:\/\/[^\s<>"']+/g)||[])].map(ugSource).filter(Boolean))];}
 const normalized=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 export function matchFile(name,songs){const n=normalized(name.replace(/\.(txt|cho|chopro|chordpro|crd)$/i,''));const found=songs.filter(s=>[normalized(s.name),normalized(`${s.artist} ${s.name}`),normalized(`${s.name} ${s.artist}`)].includes(n));return found.length===1?found[0].id:'';}
+// PDF header title/artist match is exact; ambiguous or inconsistent metadata requires manual selection.
+export function matchPdf(metadata,filename,songs){
+  const title=normalized(metadata?.title),artist=normalized(metadata?.artist);
+  if(title&&artist){const found=songs.filter(s=>normalized(s.name)===title&&normalized(s.artist)===artist);return found.length===1?found[0].id:'';}
+  if(title){const found=songs.filter(s=>normalized(s.name)===title);return found.length===1?found[0].id:'';}
+  const name=filename.replace(/\.pdf$/i,'').replace(/\s+(?:chords|tabs?|bass tab)$/i,'');return matchFile(name+'.txt',songs);
+}
 export function matchSource(url,songs){const id=sourceId(url);if(!id)return '';const m=songs.filter(s=>songSources(s).some(u=>sourceId(u)===id));return m.length===1?m[0].id:'';}
 export function readBundle(value){if(!Array.isArray(value)||value.length<1||value.length>500)throw new Error('Bundle must contain 1–500 entries.');return value.map((row,i)=>{const url=ugSource(row?.url||'');const text=normalizeTab(row?.text);if(!url||!text.trim())throw new Error(`Entry ${i+1}: valid tab URL and nonempty text required.`);return {url,text};});}
 // Conservative chord-row conversion. Retain the original text regardless of conversion.

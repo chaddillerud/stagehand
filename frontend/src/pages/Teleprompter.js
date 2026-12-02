@@ -10,11 +10,11 @@ import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
-import { 
-  Play, 
-  Pause, 
-  SkipBack, 
-  SkipForward, 
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
   Square,
   ChevronLeft,
   ChevronRight,
@@ -161,12 +161,12 @@ export default function Teleprompter() {
   }, []);
 
   useEffect(() => {
-    
+
     // Start clock
     clockRef.current = setInterval(() => {
       setCurrentTime(new Date());
     }, 1000);
-    
+
     return () => { if (clockRef.current) clearInterval(clockRef.current); };
   }, []);
 
@@ -251,7 +251,7 @@ export default function Teleprompter() {
 
     // Get BPM for bar calculations
     const bpm = currentSong.tempo ? parseInt(currentSong.tempo) : 0;
-    
+
     // Convert bars to seconds: bars × 4 beats × (60 / BPM)
     const barsToSeconds = (bars) => {
       if (bpm <= 0) return 0;
@@ -264,7 +264,7 @@ export default function Teleprompter() {
       const markers = [];
       const lines = lyrics.split('\n');
       const markerRegex = /\[([^\]:]+):(\d+)\]/gi;
-      
+
       lines.forEach((line, lineIndex) => {
         let match;
         while ((match = markerRegex.exec(line)) !== null) {
@@ -286,11 +286,11 @@ export default function Teleprompter() {
 
     const songDurationSeconds = parseDuration(currentSong.duration);
     const effectiveDuration = songDurationSeconds > 0 ? songDurationSeconds : 60;
-    
+
     // Calculate scroll parameters
     const container = lyricsRef.current;
     const totalScrollHeight = container.scrollHeight - container.clientHeight;
-    
+
     if (totalScrollHeight <= 0) {
       return; // Nothing to scroll
     }
@@ -299,11 +299,11 @@ export default function Teleprompter() {
     const usingChart = (showChordChart && !!currentSong.chord_chart) || (showTab && !!currentSong.tab_text);
     // Chart scrolling is duration-based; lyric-specific timed markers are not applied.
     const pauseMarkers = usingChart ? [] : parsePauseMarkers(currentSong.lyrics);
-    
+
     // Calculate approximate scroll position for each marker based on line position
     const lyricsLines = (currentSong.lyrics || '').split('\n').length;
     const pixelsPerLine = totalScrollHeight / Math.max(lyricsLines, 1);
-    
+
     const markerPositions = pauseMarkers.map(marker => ({
       ...marker,
       scrollPosition: marker.lineIndex * pixelsPerLine
@@ -335,19 +335,19 @@ export default function Teleprompter() {
       const currentScroll = el.scrollTop;
       for (const marker of markerPositions) {
         // Check if we're within 5px of the marker and haven't already paused at it
-        if (Math.abs(currentScroll - marker.scrollPosition) < 5 && 
+        if (Math.abs(currentScroll - marker.scrollPosition) < 5 &&
             lastPauseMarkerRef.current !== `${currentIndex}-${marker.lineIndex}`) {
-          
+
           console.log(`⏸️ PAUSE: [${marker.label}:${marker.bars}] = ${marker.seconds.toFixed(1)}s at line ${marker.lineIndex}`);
           lastPauseMarkerRef.current = `${currentIndex}-${marker.lineIndex}`;
           setScrollPaused(true);
-          
+
           // Resume after calculated seconds
           pauseTimeoutRef.current = setTimeout(() => {
             console.log(`▶️ RESUME after ${marker.bars} bars (${marker.seconds.toFixed(1)}s)`);
             setScrollPaused(false);
           }, marker.seconds * 1000);
-          
+
           return; // Stop scrolling
         }
       }
@@ -412,10 +412,10 @@ export default function Teleprompter() {
   // Auto-play audio when song changes in practice mode
   useEffect(() => {
     if (!practiceMode || !audioRef.current || songs.length === 0) return;
-    
+
     const currentSong = songs[currentIndex];
     if (!currentSong?.audio_file) return;
-    
+
     // If playing, auto-play the new song's audio
     if (isPlaying) {
       audioRef.current.play().catch(() => {});
@@ -437,18 +437,18 @@ export default function Teleprompter() {
   const playClick = (isAccent = false) => {
     // Skip sound if muted (visual pulse still works)
     if (clickSoundMuted) return;
-    
+
     const ctx = initAudioContext();
     if (ctx.state === 'suspended') {
       ctx.resume();
     }
-    
+
     const oscillator = ctx.createOscillator();
     const gainNode = ctx.createGain();
-    
+
     oscillator.connect(gainNode);
     gainNode.connect(ctx.destination);
-    
+
     // Different sounds based on selection
     switch (clickSound) {
       case 'woodblock':
@@ -460,7 +460,7 @@ export default function Teleprompter() {
         oscillator.start(ctx.currentTime);
         oscillator.stop(ctx.currentTime + 0.05);
         break;
-        
+
       case 'cowbell':
         // Cowbell: metallic, longer decay
         oscillator.frequency.value = isAccent ? 560 : 500;
@@ -470,7 +470,7 @@ export default function Teleprompter() {
         oscillator.start(ctx.currentTime);
         oscillator.stop(ctx.currentTime + 0.15);
         break;
-        
+
       case 'tambo':
         // Tambourine: noise-like, shimmery
         oscillator.frequency.value = isAccent ? 5000 : 4000;
@@ -480,7 +480,7 @@ export default function Teleprompter() {
         oscillator.start(ctx.currentTime);
         oscillator.stop(ctx.currentTime + 0.08);
         break;
-        
+
       case 'hihat':
         // Hi-hat: crisp, high frequency
         oscillator.frequency.value = isAccent ? 8000 : 6000;
@@ -490,7 +490,7 @@ export default function Teleprompter() {
         oscillator.start(ctx.currentTime);
         oscillator.stop(ctx.currentTime + 0.05);
         break;
-        
+
       case 'click':
       default:
         // Classic metronome: higher pitch for accent (beat 1), lower for others
@@ -526,18 +526,18 @@ export default function Teleprompter() {
       callback();
       return;
     }
-    
+
     setIsCountingIn(true);
     setCountInBeats(numBeats);
-    
+
     const msPerBeat = 60000 / bpm;
     let beatsRemaining = numBeats;
-    
+
     // Play first beat immediately
     playClick(true);
     beatsRemaining--;
     setCountInBeats(beatsRemaining);
-    
+
     countInTimerRef.current = setInterval(() => {
       if (beatsRemaining <= 0) {
         clearInterval(countInTimerRef.current);
@@ -547,7 +547,7 @@ export default function Teleprompter() {
         callback();
         return;
       }
-      
+
       const isAccent = (numBeats - beatsRemaining) % 4 === 0;
       playClick(isAccent);
       beatsRemaining--;
@@ -582,7 +582,7 @@ export default function Teleprompter() {
     if (!window.confirm('Save this setlist, lyrics and chord charts on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.8.0');
+      const cache = await caches.open('stagehand-shell-v1.8.1');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       saveSnapshot(setlist, songs);
       toast.success('Setlist saved. Open Offline player and test with Wi-Fi off before the show.');
@@ -606,11 +606,11 @@ export default function Teleprompter() {
 
   const handleMouseMove = () => {
     setShowControls(true);
-    
+
     if (controlsTimeoutRef.current) {
       clearTimeout(controlsTimeoutRef.current);
     }
-    
+
     controlsTimeoutRef.current = setTimeout(() => {
       if (isPlaying) {
         setShowControls(false);
@@ -630,14 +630,14 @@ export default function Teleprompter() {
 
     const touchEndX = e.changedTouches[0].clientX;
     const touchEndY = e.changedTouches[0].clientY;
-    
+
     const deltaX = touchEndX - touchStartX.current;
     const deltaY = touchEndY - touchStartY.current;
-    
+
     // Only register swipe if horizontal movement is greater than vertical
     if (Math.abs(deltaX) > Math.abs(deltaY)) {
       const minSwipeDistance = 50; // minimum pixels for a swipe
-      
+
       if (deltaX > minSwipeDistance) {
         // Swipe right = Previous song
         previous();
@@ -646,7 +646,7 @@ export default function Teleprompter() {
         next();
       }
     }
-    
+
     touchStartX.current = null;
     touchStartY.current = null;
   };
@@ -654,10 +654,10 @@ export default function Teleprompter() {
   const start = () => {
     const currentSong = songs[0];
     const bpm = currentSong?.tempo ? parseInt(currentSong.tempo) : 0;
-    
+
     // Determine count-in beats
     const countInBeatsNum = countIn === '4' ? 4 : countIn === '8' ? 8 : 0;
-    
+
     // Reset state
     setElapsedTime(0);
     setCurrentIndex(0);
@@ -666,7 +666,7 @@ export default function Teleprompter() {
     if (lyricsRef.current) {
       lyricsRef.current.scrollTop = 0;
     }
-    
+
     // If count-in is enabled and we have BPM, do count-in first
     if (countInBeatsNum > 0 && bpm > 0 && clickTrackEnabled) {
       doCountIn(bpm, countInBeatsNum, () => {
@@ -717,10 +717,10 @@ export default function Teleprompter() {
 
   const togglePlayPause = () => {
     if (isCountingIn) return; // Don't allow pause during count-in
-    
+
     const newIsPlaying = !isPlaying;
     setIsPlaying(newIsPlaying);
-    
+
     // Sync audio with play/pause
     if (practiceMode && audioRef.current) {
       if (newIsPlaying) {
@@ -800,12 +800,12 @@ export default function Teleprompter() {
       await axios.put(`${API}/songs/${currentSong.id}`, {
         lyrics: editingLyrics
       });
-      
+
       // Update local state
       const updatedSongs = [...songs];
       updatedSongs[currentIndex] = { ...currentSong, lyrics: editingLyrics };
       setSongs(updatedSongs);
-      
+
       setEditMode(false);
       setEditingLyrics("");
       toast.success("Lyrics saved!");
@@ -825,7 +825,7 @@ export default function Teleprompter() {
       // Get current song's scroll_speeds or create default
       const currentSong = songs.find(s => s.id === songId);
       const currentScrollSpeeds = currentSong?.scroll_speeds || { small: 1.0, medium: 1.0, large: 1.0, xlarge: 1.0 };
-      
+
       // Update the speed for current font size
       const updatedScrollSpeeds = {
         ...currentScrollSpeeds,
@@ -836,10 +836,10 @@ export default function Teleprompter() {
         scroll_speeds: updatedScrollSpeeds,
         auto_scroll: autoScroll
       });
-      
+
       // Update local state - find song by ID to handle index changes
-      setSongs(prevSongs => prevSongs.map(s => 
-        s.id === songId 
+      setSongs(prevSongs => prevSongs.map(s =>
+        s.id === songId
           ? { ...s, scroll_speeds: updatedScrollSpeeds, auto_scroll: autoScroll }
           : s
       ));
@@ -858,11 +858,11 @@ export default function Teleprompter() {
     if (currentSong && (currentSong.id !== loadedSongIdRef.current || fontSize !== loadedFontSizeRef.current)) {
       loadedSongIdRef.current = currentSong.id;
       loadedFontSizeRef.current = fontSize;
-      
+
       // Load song-specific settings for current font size
       const scrollSpeeds = currentSong.scroll_speeds || { small: 1.0, medium: 1.0, large: 1.0, xlarge: 1.0 };
       const speedForFontSize = scrollSpeeds[fontSize] ?? currentSong.scroll_speed ?? 1.0;
-      
+
       setScrollSpeed(speedForFontSize);
       setAutoScrollEnabled(currentSong.auto_scroll ?? true);
     }
@@ -900,14 +900,14 @@ export default function Teleprompter() {
   const handleSongDrop = (e, dropIndex) => {
     e.preventDefault();
     const dragIndex = parseInt(e.dataTransfer.getData('text/html'));
-    
+
     if (!Number.isInteger(dragIndex) || dragIndex < 0 || dragIndex >= songs.length || dropIndex < 0 || dropIndex >= songs.length || dragIndex === dropIndex) return;
-    
+
     const newSongs = [...songs];
     const draggedSong = newSongs[dragIndex];
     newSongs.splice(dragIndex, 1);
     newSongs.splice(dropIndex, 0, draggedSong);
-    
+
     // Adjust current index if needed
     if (currentIndex === dragIndex) {
       setCurrentIndex(dropIndex);
@@ -916,7 +916,7 @@ export default function Teleprompter() {
     } else if (dragIndex > currentIndex && dropIndex <= currentIndex) {
       setCurrentIndex(currentIndex + 1);
     }
-    
+
     setSongs(newSongs);
   };
 
@@ -924,7 +924,7 @@ export default function Teleprompter() {
     const hrs = Math.floor(seconds / 3600);
     const mins = Math.floor((seconds % 3600) / 60);
     const secs = seconds % 60;
-    
+
     if (hrs > 0) {
       return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
     }
@@ -932,20 +932,20 @@ export default function Teleprompter() {
   };
 
   const formatCurrentTime = () => {
-    return currentTime.toLocaleTimeString('en-US', { 
-      hour: '2-digit', 
+    return currentTime.toLocaleTimeString('en-US', {
+      hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: true 
+      hour12: true
     });
   };
 
   const calculateEndTime = () => {
     const endTime = new Date(currentTime.getTime() + (totalTime - elapsedTime) * 1000);
-    return endTime.toLocaleTimeString('en-US', { 
-      hour: '2-digit', 
+    return endTime.toLocaleTimeString('en-US', {
+      hour: '2-digit',
       minute: '2-digit',
-      hour12: true 
+      hour12: true
     });
   };
 
@@ -1067,7 +1067,7 @@ export default function Teleprompter() {
   const pulseDuration = 60 / bpm; // seconds per beat
 
   return (
-    <div 
+    <div
       className={`h-screen w-full ${styles.bg} ${styles.text} overflow-hidden flex flex-col relative`}
       onMouseMove={handleMouseMove}
       onTouchStart={handleTouchStart}
@@ -1075,7 +1075,7 @@ export default function Teleprompter() {
     >
       {/* Pulsating BPM Ring - only when click track is on and playing */}
       {clickTrackEnabled && isPlaying && currentSong?.tempo && (
-        <div 
+        <div
           className="absolute inset-0 pointer-events-none z-50"
           style={{
             boxShadow: 'inset 0 0 30px 8px rgba(239, 68, 68, 0.7)',
@@ -1083,7 +1083,7 @@ export default function Teleprompter() {
           }}
         />
       )}
-      
+
       <style>{`
         @keyframes bpmPulse {
           0%, 100% {
@@ -1103,7 +1103,7 @@ export default function Teleprompter() {
         <button className="border rounded px-2 py-1" onClick={unlockStage}>{stageLocked?'Unlock':'Exit stage view'}</button>
       </div>}
       {/* Header - Fixed */}
-      <div 
+      <div
         className={`${stageView||stageLocked?'hidden':''} ${styles.headerBg} backdrop-blur-sm border-b border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
           showControls ? 'translate-y-0' : '-translate-y-full'
         }`}
@@ -1119,7 +1119,7 @@ export default function Teleprompter() {
               {setlist.name}
             </div>
           </div>
-          
+
           {/* Center: Current Time - prominent on all screens */}
           <div className="text-center flex-shrink-0">
             <div className="hidden md:block text-xs font-oswald uppercase tracking-wider text-zinc-500">
@@ -1235,7 +1235,7 @@ export default function Teleprompter() {
       )}
 
       {/* Lyrics Display - Scrollable */}
-      <div 
+      <div
         ref={lyricsRef}
         className="flex-1 min-h-0 overflow-y-auto"
         style={{padding:stageMargin}}
@@ -1260,7 +1260,7 @@ export default function Teleprompter() {
               {currentSong.tempo && <span>BPM: {currentSong.tempo}</span>}
               {currentSong.duration && <span>DUR: {currentSong.duration}</span>}
             </div>
-            
+
             {/* Edit Lyrics Button */}
             {!editMode && !stageView && !stageLocked && (
               <button
@@ -1317,8 +1317,8 @@ export default function Teleprompter() {
                     // Check if this part is a pause marker
                     if (/^\[[^\]:]+:\d+\]$/i.test(part)) {
                       return (
-                        <span 
-                          key={index} 
+                        <span
+                          key={index}
                           className="text-yellow-400 bg-yellow-400/20 px-2 py-0.5 rounded"
                         >
                           {part}
@@ -1448,7 +1448,7 @@ export default function Teleprompter() {
             <label className="block text-sm font-oswald uppercase tracking-wider text-zinc-400 mb-3">
               Auto-Scroll
             </label>
-            
+
             <div className="flex items-center justify-between mb-3 p-3 bg-zinc-950 border border-zinc-800">
               <div>
                 <div className="text-white font-bold text-sm">Enable Auto-Scroll</div>
@@ -1509,7 +1509,7 @@ export default function Teleprompter() {
             <label className="block text-sm font-oswald uppercase tracking-wider text-zinc-400 mb-3">
               Practice Mode
             </label>
-            
+
             <div className="flex items-center justify-between mb-3 p-3 bg-zinc-950 border border-zinc-800">
               <div>
                 <div className="text-white font-bold text-sm flex items-center gap-2">
@@ -1547,7 +1547,7 @@ export default function Teleprompter() {
             <label className="block text-sm font-oswald uppercase tracking-wider text-zinc-400 mb-3">
               Click Track (Metronome)
             </label>
-            
+
             {/* Enable Click Track Toggle */}
             <div className="flex items-center justify-between mb-3 p-3 bg-zinc-950 border border-zinc-800">
               <div>
@@ -1677,7 +1677,7 @@ export default function Teleprompter() {
             <label className="block text-sm font-oswald uppercase tracking-wider text-zinc-400 mb-3">
               Font Size
             </label>
-            
+
             <div className="grid grid-cols-2 gap-2">
               {[
                 { value: 'small', label: 'Small', sample: 'Aa' },
@@ -1696,7 +1696,7 @@ export default function Teleprompter() {
                   }`}
                 >
                   <div className={`font-bold text-white mb-1 ${
-                    size.value === 'small' ? 'text-sm' : 
+                    size.value === 'small' ? 'text-sm' :
                     size.value === 'medium' ? 'text-base' :
                     size.value === 'large' ? 'text-lg' : 'text-xl'
                   }`}>
@@ -1740,7 +1740,7 @@ export default function Teleprompter() {
       )}
 
       {/* Controls - Fixed Bottom */}
-      <div 
+      <div
         className={`${stageView||stageLocked?'hidden':''} ${styles.controlsBg} backdrop-blur-sm border-t border-zinc-800 p-2 md:p-4 transition-all duration-300 ${
           showControls ? 'translate-y-0' : 'translate-y-full'
         }`}
@@ -1788,7 +1788,7 @@ export default function Teleprompter() {
                   <Music size={18} className={currentSong?.audio_file ? 'text-green-500' : 'text-zinc-600'} />
                   <span className="text-xs font-oswald uppercase text-zinc-400">Practice Mode</span>
                 </div>
-                
+
                 {currentSong?.audio_file ? (
                   <>
                     <audio

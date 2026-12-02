@@ -1,5 +1,8 @@
 """Add-only import of user-supplied musical content. No provider network requests."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+import asyncio
+from pdf_music import preview_pdf, PdfError, MAX_BYTES
 from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime, timezone
 
@@ -15,6 +18,20 @@ class MusicImport(BaseModel):
 
 def build_music_import_router(db, song_model):
     router = APIRouter(prefix='/api/music-import', tags=['music-import'])
+    pdf_lock=asyncio.Lock()
+    @router.post('/pdf-preview')
+    async def pdf_preview(request: Request):
+        # Preview only; authenticated by existing nginx boundary. Bound concurrency and input.
+        if pdf_lock.locked(): raise HTTPException(429,'Another PDF is processing. Retry shortly.')
+        async with pdf_lock:
+            data=bytearray()
+            async for chunk in request.stream():
+                if len(data)+len(chunk)>MAX_BYTES: raise HTTPException(413,'PDF exceeds 15 MB.')
+                data.extend(chunk)
+            try:
+                result=await asyncio.to_thread(preview_pdf,bytes(data))
+            except PdfError as exc: raise HTTPException(422,str(exc)) from exc
+            return JSONResponse(result,headers={'Cache-Control':'no-store'})
     @router.put('/{song_id}')
     async def import_music(song_id: str, data: MusicImport):
         row = await db.songs.find_one({'id': song_id}, {'_id':0})

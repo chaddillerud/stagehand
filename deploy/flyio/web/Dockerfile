@@ -23,6 +23,9 @@ RUN apt-get update && apt-get install -y \
     openssl \
     ca-certificates \
     supervisor \
+    poppler-utils \
+    tesseract-ocr \
+    tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt /tmp/requirements.txt
