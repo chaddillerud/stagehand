@@ -12,6 +12,7 @@ import {DISPLAY_OPTIONS,resolveDisplay,displayName} from "../performanceDisplay.
 import usePedalControls from "../components/usePedalControls";
 import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
+import {scrollFrameSeconds} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
 import {
@@ -334,8 +335,13 @@ export default function Teleprompter() {
         return;
       }
 
-      const deltaTime = (currentTime - lastTime) / 1000; // Convert to seconds
+      const deltaTime = scrollFrameSeconds(lastTime, currentTime, document.visibilityState);
       lastTime = currentTime;
+      if (deltaTime === 0) {
+        accumulatedScroll = 0;
+        autoScrollIntervalRef.current = requestAnimationFrame(scrollStep);
+        return;
+      }
 
       // Check if we've hit a pause marker
       const currentScroll = el.scrollTop;
