@@ -1,5 +1,6 @@
 import "@/App.css";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import WorkspaceNav from "./components/WorkspaceNav";
 import Dashboard from "./pages/Dashboard";
 import SetListEditor from "./pages/SetListEditor";
 import SongEditor from "./pages/SongEditor";
@@ -20,6 +21,7 @@ function App() {
     <div className="App">
       <Toaster position="top-right" />
       <BrowserRouter>
+        <WorkspaceNav />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />

@@ -52,6 +52,7 @@ class LyricRevision(BaseModel):
     saved_at: datetime
 
 class Song(BaseModel):
+    performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     score_file: str = Field(default="", pattern=r"^$|^score-[a-f0-9]{64}\.pdf$")
     score_pages: int = Field(default=0, ge=0, le=6)
     tab_text: str = Field(default="", max_length=100000)
@@ -84,6 +85,7 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
+    performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: str = Field(default="", max_length=100000)
     tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: str = Field(default="", max_length=100000)
@@ -108,6 +110,7 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
+    performance_display: Optional[str] = Field(default=None, pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: Optional[str] = Field(default=None, max_length=100000)
     tab_source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: Optional[str] = Field(default=None, max_length=100000)
@@ -361,13 +364,16 @@ async def create_song_from_audio(file: UploadFile = File(...)):
 
 # Audio file upload for practice mode with optional transcription
 @api_router.post("/songs/{song_id}/audio")
-async def upload_song_audio(song_id: str, transcribe: bool = False, file: UploadFile = File(...)):
+async def upload_song_audio(song_id: str, transcribe: bool = False, replace_existing: bool = True, file: UploadFile = File(...)):
     """Upload a practice audio file for a song, extract duration, and optionally transcribe to lyrics"""
 
     # Check song exists
     song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
+
+    if not replace_existing and song.get("audio_file"):
+        raise HTTPException(status_code=409, detail="A practice recording already exists. Use the song editor to replace it explicitly.")
 
     # Validate file type
     allowed_extensions = ['.mp3', '.wav', '.m4a', '.mp4', '.ogg', '.flac', '.aac']
@@ -432,7 +438,7 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
         "audio_file": audio_filename,
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
-    if extracted_duration:
+    if extracted_duration and (replace_existing or not song.get("duration")):
         update_data["duration"] = extracted_duration
     if transcribed_lyrics:
         update_data["lyrics"] = transcribed_lyrics

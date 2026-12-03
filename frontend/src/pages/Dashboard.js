@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Archive, FileText, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck, Guitar } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Archive, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 
@@ -13,14 +13,12 @@ export default function Dashboard() {
   const [setlists, setSetlists] = useState([]);
   const [songs, setSongs] = useState([]);
   const [showNewSetListModal, setShowNewSetListModal] = useState(false);
-  const [showImportModal, setShowImportModal] = useState(false);
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
   const [newSetListName, setNewSetListName] = useState("");
   const [selectedSongIds, setSelectedSongIds] = useState([]);
-  const [importFile, setImportFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -50,6 +48,7 @@ export default function Dashboard() {
   useEffect(() => {
     loadData();
   }, []);
+  useEffect(()=>{if(!loading&&window.location.hash==='#songs')document.getElementById('songs')?.scrollIntoView();},[loading]);
 
   const loadData = async () => {
     try {
@@ -131,28 +130,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleImport = async () => {
-    if (!importFile) {
-      toast.error("Please select a file");
-      return;
-    }
 
-    const formData = new FormData();
-    formData.append("file", importFile);
-
-    try {
-      const response = await axios.post(`${API}/songs/import`, formData, {
-        headers: { "Content-Type": "multipart/form-data" }
-      });
-      setSongs([...songs, response.data]);
-      setImportFile(null);
-      setShowImportModal(false);
-      toast.success("Song imported!");
-    } catch (error) {
-      console.error("Error importing song:", error);
-      toast.error("Failed to import song");
-    }
-  };
 
   const handleCreateFromAudio = async () => {
     if (!audioFile) {
@@ -299,13 +277,12 @@ export default function Dashboard() {
             <div className="flex flex-wrap items-center gap-2">
               <nav aria-label="Stagehand navigation" className="flex flex-wrap items-center gap-1 border-r border-zinc-800 pr-3 mr-1">
                 {[
-                  { label: "Repertoire", path: "/repertoire", icon: Library, description: "Repertoire and setlist planner" },
+                  { label: "Songs", path: "/repertoire", icon: Library, description: "Song library and setlist planner" },
                   { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
                   { label: "Rehearsals", path: "/rehearsals", icon: ClipboardCheck, description: "Rehearsals and band-specific song readiness" },
-                  { label: "Charts", path: "/charts", icon: Guitar, description: "Chord charts, transposition and key reference" },
-                  { label: "Tabs", path: "/tabs", icon: FileText, description: "Import and view text tablature" },
+                  { label: "Import", path: "/music-import", icon: Upload, description: "Import music into songs" },
                   { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" },
-                  { label: "Backup", path: "/backup", icon: Archive, description: "Portable backup and recovery" }
+                  { label: "Settings", path: "/backup", icon: Archive, description: "Backup and recovery" }
                 ].map(({ label, path, icon: Icon, description }) => (
                   <button
                     key={path}
@@ -340,7 +317,7 @@ export default function Dashboard() {
         </div>
 
         {/* Set Lists Section */}
-        <div className="mb-16">
+        <div id="setlists" className="mb-16">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-2xl md:text-3xl font-oswald font-semibold tracking-tight text-white">
               Set Lists
@@ -406,7 +383,7 @@ export default function Dashboard() {
         </div>
 
         {/* Songs Library Section */}
-        <div>
+        <div id="songs">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
             <h2 className="text-2xl md:text-3xl font-oswald font-semibold tracking-tight text-white">
               Songs Library
@@ -436,8 +413,8 @@ export default function Dashboard() {
             <div className="flex gap-3">
               <button
                 data-testid="import-song-btn"
-                onClick={() => setShowImportModal(true)}
-                title="Import .txt File"
+                onClick={() => navigate("/music-import")}
+                title="Import music (PDF, text, ChordPro and audio)"
                 className="btn-secondary rounded-lg p-2.5 transition-colors"
               >
                 <Upload size={18} strokeWidth={1.5} />
@@ -609,46 +586,6 @@ export default function Dashboard() {
                   setSelectedSongIds([]);
                 }}
                 className="flex-1 btn-secondary rounded-lg py-3 font-oswald uppercase tracking-wider"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Import Modal */}
-      {showImportModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-zinc-900 border-2 border-yellow-400 rounded-none p-8 max-w-md w-full">
-            <h3 className="text-2xl font-oswald font-bold uppercase mb-6 text-yellow-400">
-              Import Song
-            </h3>
-            <p className="text-zinc-400 text-sm mb-4">
-              Upload a .txt file. First line: "Title - Artist" or just "Title". Rest: lyrics.
-            </p>
-            <input
-              data-testid="import-file-input"
-              type="file"
-              accept=".txt"
-              onChange={(e) => setImportFile(e.target.files[0])}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-none px-4 py-3 text-white file:mr-4 file:py-2 file:px-4 file:rounded-none file:border-0 file:bg-yellow-400 file:text-black file:font-oswald file:uppercase file:font-bold file:cursor-pointer hover:file:bg-yellow-500 mb-6"
-            />
-            <div className="flex gap-4">
-              <button
-                data-testid="import-confirm"
-                onClick={handleImport}
-                className="flex-1 rounded-none font-oswald uppercase tracking-wider font-bold bg-yellow-400 text-black hover:bg-yellow-500 transition-all active:scale-95 border-2 border-transparent px-6 py-3"
-              >
-                Import
-              </button>
-              <button
-                data-testid="import-cancel"
-                onClick={() => {
-                  setShowImportModal(false);
-                  setImportFile(null);
-                }}
-                className="flex-1 rounded-none font-oswald uppercase tracking-wider font-bold bg-zinc-800 text-white hover:bg-zinc-700 border-2 border-zinc-700 px-6 py-3"
               >
                 Cancel
               </button>

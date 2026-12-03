@@ -15,6 +15,14 @@ def main():
         body['expected_updated_at']=saved['updated_at'];assert not request('PUT',route,body)['changed']
         request('PUT',route,{**body,'tab_text':'Different'},expected=409)
         assert request('GET',path)['tab_text']==body['tab_text']
+        pref=request('PUT',path,{'performance_display':'pdf'});assert pref['performance_display']=='pdf'
+        request('PUT',path,{'performance_display':'unknown'},expected=422)
+        request('PUT',route,{'expected_updated_at':pref['updated_at'],'lyrics':'Overwrite'},expected=409)
+        empty=request('POST','/api/songs',{'name':'Direct import '+uuid4().hex},expected=201)
+        try:
+            direct=request('PUT','/api/music-import/'+empty['id'],{'expected_updated_at':empty['updated_at'],'lyrics':'Synthetic lyric'})['song']
+            assert direct['lyrics']=='Synthetic lyric' and direct['tab_text']==''
+        finally:request('DELETE','/api/songs/'+empty['id'])
     finally: request('DELETE',path)
     print('PASS: authenticated add-only music import, stale update rejection, idempotence and existing content protection')
 if __name__=='__main__':main()

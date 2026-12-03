@@ -4,6 +4,11 @@ import axios from "axios";
 import { ArrowLeft, Save, Trash2, Wand2, Upload, Music, X, Loader2, Mic } from "lucide-react";
 import { toast } from "sonner";
 import LyricFormatter from "../components/LyricFormatter";
+import ChordChart from "../components/ChordChart";
+import TabView from "../components/TabView";
+import ScoreView from "../components/ScoreView";
+import {DISPLAY_OPTIONS} from "../performanceDisplay.mjs";
+import {normalizeTab} from "../tabs.mjs";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -22,6 +27,13 @@ export default function SongEditor() {
   const [duration, setDuration] = useState("");
   const [notes, setNotes] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [section,setSection]=useState(isNew?'details':'music');
+  const [loaded,setLoaded]=useState(null);
+  const [saving,setSaving]=useState(false);
+  const [loadError,setLoadError]=useState(false);
+  const [chart,setChart]=useState(''),[chartKey,setChartKey]=useState(''),[tab,setTab]=useState(''),[source,setSource]=useState('');
+  const [capo,setCapo]=useState(''),[tuning,setTuning]=useState(''),[display,setDisplay]=useState('lyrics');
+  const [pdfOpen,setPdfOpen]=useState(false);
   const [audioFile, setAudioFile] = useState("");
   const [audioStatus, setAudioStatus] = useState("checking");
   const [loading, setLoading] = useState(!isNew);
@@ -37,6 +49,9 @@ export default function SongEditor() {
       const response = await axios.get(`${API}/songs/${id}`, { signal });
       if (signal.aborted) return;
       const song = response.data;
+      setLoaded(song);setLoadError(false);
+      setChart(song.chord_chart||'');setChartKey(song.chart_key||'');setTab(song.tab_text||'');setSource(song.tab_source_url||'');
+      setCapo(song.capo||'');setTuning(song.tuning||'');setDisplay(song.performance_display||'lyrics');
       setName(song.name);
       setArtist(song.artist || "");
       setSongKey(song.key || "");
@@ -49,7 +64,7 @@ export default function SongEditor() {
     } catch (error) {
       if (signal.aborted || axios.isCancel(error)) return;
       console.error("Error loading song:", error);
-      toast.error("Failed to load song");
+      setLoadError(true);toast.error("Failed to load song");
       setLoading(false);
     }
   };
@@ -99,6 +114,7 @@ export default function SongEditor() {
       );
       
       setAudioFile(response.data.audio_file);
+      setLoaded(old=>old?{...old,audio_file:response.data.audio_file,...(response.data.duration?{duration:response.data.duration}:{}),...(response.data.lyrics?{lyrics:response.data.lyrics}:{})}:old);
       
       // Update duration if extracted from audio
       if (response.data.duration) {
@@ -146,36 +162,26 @@ export default function SongEditor() {
     }
   };
 
-  const saveSong = async () => {
-    if (!name.trim()) {
-      toast.error("Song name is required");
-      return;
-    }
-
-    const songData = {
-      name,
-      artist,
-      key: songKey,
-      tempo,
-      duration,
-      notes,
-      lyrics
-    };
-
-    try {
-      if (isNew) {
-        const response = await axios.post(`${API}/songs`, songData);
-        toast.success("Song created!");
-        navigate(`/song/${response.data.id}`);
-      } else {
-        await axios.put(`${API}/songs/${id}`, songData);
-        toast.success("Song saved!");
-      }
-    } catch (error) {
-      console.error("Error saving song:", error);
-      toast.error("Failed to save song");
-    }
+  const draft={name,artist,key:songKey,tempo,duration,notes,lyrics,chord_chart:chart,chart_key:chartKey,tab_text:tab,tab_source_url:source,capo,tuning,performance_display:display};
+  const dirty=isNew?Object.entries(draft).some(([k,v])=>k==='performance_display'?v!=='lyrics':!!v):!!loaded&&Object.entries(draft).some(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':'')));
+  useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
+  const saveSong = async (formattedLyrics) => {
+    if(saving||loadError||(!isNew&&!loaded))return;
+    if(!name.trim()){toast.error('Song name is required');setSection('details');return;}
+    const data={...draft,lyrics:typeof formattedLyrics==='string'?formattedLyrics:lyrics};
+    if(data.chord_chart.trim()&&(isNew||data.chord_chart!==loaded?.chord_chart||data.chart_key!==loaded?.chart_key)&&!/^[A-G][#b]?m?$/.test(data.chart_key)){toast.error('Confirm the chord-shape key for your chart (e.g. G or Am).');setSection('music');return;}
+    try{data.tab_text=normalizeTab(data.tab_text);}catch(e){toast.error(e.message);return;}
+    const payload=isNew?data:Object.fromEntries(Object.entries(data).filter(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':''))));
+    if(!isNew&&!Object.keys(payload).length){toast.success('No changes to save');return;}
+    setSaving(true);
+    try{
+      if(!isNew){const current=(await axios.get(`${API}/songs/${id}`)).data;if(Object.keys(payload).some(k=>(current[k]??(k==='performance_display'?'lyrics':''))!==(loaded[k]??(k==='performance_display'?'lyrics':''))))throw new Error('Song changed elsewhere. Reload before saving.');}
+      const response=isNew?await axios.post(`${API}/songs`,payload):await axios.put(`${API}/songs/${id}`,payload);
+      setLoaded(response.data);toast.success(isNew?'Song created!':'Song saved!');
+      if(isNew)navigate(`/song/${response.data.id}`);
+    }catch(error){toast.error(typeof error.response?.data?.detail==='string'?error.response.data.detail:error.message||'Failed to save song');}finally{setSaving(false);}
   };
+  const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/#songs');};
 
   const deleteSong = async () => {
     if (!window.confirm("Delete this song? It will be removed from all set lists.")) return;
@@ -205,7 +211,7 @@ export default function SongEditor() {
         <div className="mb-8">
           <button
             data-testid="back-to-dashboard-from-song"
-            onClick={() => navigate('/')}
+            onClick={leave}
             className="text-zinc-400 hover:text-white transition-colors mb-6 flex items-center gap-2 text-sm group"
           >
             <ArrowLeft size={18} strokeWidth={1.5} className="group-hover:-translate-x-1 transition-transform" />
@@ -230,11 +236,12 @@ export default function SongEditor() {
             <div className="flex gap-3">
               <button
                 data-testid="save-song-btn"
-                onClick={saveSong}
+                onClick={()=>saveSong()}
+                disabled={saving||uploadingAudio||loadError}
                 className="btn-primary rounded-lg px-5 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
               >
                 <Save size={18} strokeWidth={2} />
-                {isNew ? 'Create' : 'Save'}
+                {saving?'Saving…':isNew ? 'Create' : 'Save song'}
               </button>
               {!isNew && (
                 <button
@@ -249,8 +256,11 @@ export default function SongEditor() {
           </div>
         </div>
 
+        {loadError&&<p role="alert" className="text-red-400 mb-4">Unable to load this song. Reload before editing.</p>}
+        <div className="flex flex-wrap gap-2 mb-5" role="group" aria-label="Song sections">{[['music','Music'],['details','Details'],['audio','Audio'],['history','History']].map(([v,label])=><button key={v} type="button" aria-pressed={section===v} className={`rounded-lg px-4 py-2 border ${section===v?'border-amber-500 text-amber-300':'border-zinc-700'}`} onClick={()=>setSection(v)}>{label}</button>)}{dirty&&<span className="text-xs text-amber-400 self-center">Unsaved changes</span>}</div>
         {/* Form */}
-        <div className="space-y-8">
+        <div className="space-y-6">
+          <div hidden={section!=='details'} className="space-y-6">
           {/* Basic Info Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <h2 className="text-sm font-oswald uppercase tracking-wider text-zinc-500 mb-5 flex items-center gap-2">
@@ -351,6 +361,9 @@ export default function SongEditor() {
             />
           </div>
 
+          <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 grid sm:grid-cols-2 gap-3"><label>Capo (fret)<input className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={30} value={capo} onChange={e=>setCapo(e.target.value)}/></label><label>Tuning<input className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={100} value={tuning} onChange={e=>setTuning(e.target.value)}/></label><p className="text-sm text-zinc-400 sm:col-span-2">Bands: {loaded?.bands?.join(', ')||'Not assigned'} · <a className="text-amber-300" href="/repertoire" target="_blank" rel="noreferrer">Manage repertoire</a></p></div>
+          </div>
+          <div hidden={section!=='audio'} className="space-y-6">{isNew&&<p>Save the song before adding a recording.</p>}
           {/* Practice Track Card */}
           {!isNew && (
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
@@ -437,13 +450,12 @@ export default function SongEditor() {
             </div>
           )}
 
-          {!isNew && (
-            <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div><h2 className="font-semibold">Chord chart</h2><p className="text-sm text-zinc-400">Separate ChordPro source, transposition and print preview. Save any song edits before using them in the chart.</p></div>
-              <a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="btn-secondary rounded-lg px-4 py-2 text-sm">Open chart editor ↗</a>
-            </div>
-          )}
-          {!isNew && <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"><div><h2 className="font-semibold">Tablature</h2><p className="text-sm text-zinc-400">Import a text tab without changing lyrics or chord charts.</p></div><button className="btn-secondary rounded-lg px-4 py-2" onClick={()=>{if(window.confirm('Open tab editor? Save any unsaved song changes first.'))navigate(`/tabs/${encodeURIComponent(id)}`);}}>Open tab editor</button></div>}
+          </div>
+          <div hidden={section!=='music'} className="space-y-4">
+            <div className="rounded-xl border border-zinc-800 p-4 space-y-2"><label className="block">Preferred performance display<select className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2 mt-1" value={display} onChange={e=>setDisplay(e.target.value)}>{DISPLAY_OPTIONS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><p className="text-xs text-zinc-400">Used automatically in the teleprompter. Prepare offline sets to download their PDF pages. Unavailable formats fall back to saved content.</p></div>
+            <div className="rounded-xl border border-zinc-800 p-4 space-y-3"><div className="flex flex-wrap items-center gap-3"><div className="flex-1"><h2 className="font-semibold">Original chord sheet</h2><p className="text-sm text-zinc-400">{loaded?.score_file?`${loaded.score_pages} PDF page(s) attached`:'No PDF attached'}</p></div>{loaded?.score_file&&<><button className="btn-secondary rounded p-2" onClick={()=>setPdfOpen(v=>!v)}>{pdfOpen?'Hide':'View'} PDF</button><a className="btn-secondary rounded p-2" href={`${API}/scores/${encodeURIComponent(id)}/download`}>Download</a></>}{!isNew&&<button className="btn-secondary rounded p-2" onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes and open Import?'))navigate(`/music-import?song=${encodeURIComponent(id)}`);}}>Import music</button>}</div>{pdfOpen&&loaded?.score_file&&<ScoreView song={loaded}/>}</div>
+            <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Editable chord chart {chart?'· saved/draft':'· empty'}</summary><label className="block">Chord-shape key<input value={chartKey} onChange={e=>setChartKey(e.target.value)} placeholder="G or Am" className="block bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={8}/></label><textarea aria-label="ChordPro chart" value={chart} onChange={e=>setChart(e.target.value)} rows={14} maxLength={100000} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono" placeholder="[G]Your own lyrics with chords"/><div className="flex gap-3 flex-wrap"><label className="btn-secondary rounded p-2">Load ChordPro<input type="file" accept=".cho,.chopro,.chordpro,.crd,.txt" className="block" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;if(chart&&!window.confirm('Replace the chart draft?'))return;try{setChart(normalizeTab(await f.text()));}catch(err){toast.error(err.message);}}}/></label>{!isNew&&<a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" className="btn-secondary rounded p-2">Advanced transpose / print (saved chart)</a>}</div>{chart&&<ChordChart source={chart} sourceKey={chartKey} targetKey={chartKey}/>}</details>
+            <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Tablature / raw chord sheet {tab?'· saved/draft':'· empty'}</summary><label>Source link<input value={source} onChange={e=>setSource(e.target.value)} className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={2000}/></label><textarea aria-label="Tablature" wrap="off" rows={12} maxLength={100000} value={tab} onChange={e=>setTab(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono whitespace-pre"/>{tab&&<TabView text={tab}/>}</details>
           {/* Lyrics Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">
@@ -474,6 +486,8 @@ Use [Bridge:4] for 4-bar instrumental sections"
               Tip: Add <code className="bg-zinc-800 px-1.5 py-0.5 rounded text-amber-400">[Solo:8]</code> markers for instrumental sections (number = bars)
             </p>
           </div>
+          </div>
+          <div hidden={section!=='history'} className="rounded-xl border border-zinc-800 p-4 space-y-3"><h2 className="font-semibold">Lyric revisions</h2>{!loaded?.lyric_history?.length&&<p className="text-zinc-400">No saved revisions.</p>}{[...(loaded?.lyric_history||[])].reverse().map((r,i)=><details className="border-t border-zinc-800 pt-2" key={i}><summary>{new Date(r.saved_at).toLocaleString()}</summary><pre className="whitespace-pre-wrap text-sm">{r.lyrics}</pre><button className="btn-secondary rounded p-2" onClick={()=>{if(window.confirm('Copy this revision into the lyric draft? Save song to apply.')){setLyrics(r.lyrics);setSection('music');}}}>Restore to draft</button></details>)}<div className="flex gap-3"><a className="text-amber-300" href="/gigs">Performance history</a><a className="text-amber-300" href="/rehearsals">Rehearsals</a></div></div>
         </div>
       </div>
 
@@ -484,10 +498,7 @@ Use [Bridge:4] for 4-bar instrumental sections"
           onApply={(formattedLyrics) => setLyrics(formattedLyrics)}
           onApplyAndSave={(formattedLyrics) => {
             setLyrics(formattedLyrics);
-            // Trigger save automatically
-            setTimeout(() => {
-              saveSong();
-            }, 100);
+            saveSong(formattedLyrics);
           }}
           onClose={() => setShowFormatter(false)}
         />
