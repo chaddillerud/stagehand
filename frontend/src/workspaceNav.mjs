@@ -7,6 +7,6 @@ export function chooseSetlist(lists, pathname, remembered=''){
 export function workspaceFor(pathname){
   if(pathname==='/')return '/';
   if(/^\/(?:setlist|prompter)(?:\/|$)/.test(pathname))return '/setlist';
-  if(/^\/(?:song|repertoire|charts|tabs)(?:\/|$)/.test(pathname))return '/repertoire';
+  if(/^\/(?:song|songs|repertoire|charts|tabs)(?:\/|$)/.test(pathname))return '/repertoire';
   return ['/gigs','/rehearsals','/music-import','/offline','/backup'].find(path=>pathname===path||pathname.startsWith(path+'/'))||'';
 }

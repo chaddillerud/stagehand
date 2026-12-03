@@ -50,7 +50,7 @@ export default function Dashboard() {
   }, []);
   useEffect(()=>{if(!loading&&window.location.hash==='#songs')document.getElementById('songs')?.scrollIntoView();},[loading]);
 
-  useEffect(()=>{if(new URLSearchParams(window.location.search).get("newSetlist")==="1"){setShowNewSetListModal(true);navigate("/",{replace:true});}},[navigate]);
+  useEffect(()=>{if(new URLSearchParams(window.location.search).get("newSetlist")==="1"){setShowNewSetListModal(true);navigate("/songs",{replace:true});}},[navigate]);
 
   const loadData = async () => {
     try {
@@ -219,6 +219,7 @@ export default function Dashboard() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
           <BuildVersion />
           <div className="flex items-center gap-2">
+            <a className="text-sm text-amber-300 rounded border border-zinc-700 px-3 py-2" href="/repertoire">Repertoire &amp; setlist planner</a>
             <button data-testid="shortcuts-btn" onClick={()=>setShowShortcutsModal(true)} title="Keyboard shortcuts (?)" className="text-zinc-400 hover:text-amber-400 p-2"><HelpCircle size={20}/></button>
             <button data-testid="clear-all-data-btn" onClick={clearAllData} title="Clear all data" className="text-zinc-500 hover:text-red-500 p-2"><Trash2 size={20}/></button>
           </div>
@@ -228,7 +229,7 @@ export default function Dashboard() {
         <div id="songs">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
             <h2 className="text-2xl md:text-3xl font-oswald font-semibold tracking-tight text-white">
-              Songs Library
+              Song library
             </h2>
             
             {/* Search Bar */}

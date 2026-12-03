@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import {rememberWork} from "../home.mjs";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { ArrowLeft, Save, Trash2, Wand2, Upload, Music, X, Loader2, Mic } from "lucide-react";
@@ -49,7 +50,7 @@ export default function SongEditor() {
       const response = await axios.get(`${API}/songs/${id}`, { signal });
       if (signal.aborted) return;
       const song = response.data;
-      setLoaded(song);setLoadError(false);
+      setLoaded(song);setLoadError(false);rememberWork("song",song.id);
       setChart(song.chord_chart||'');setChartKey(song.chart_key||'');setTab(song.tab_text||'');setSource(song.tab_source_url||'');
       setCapo(song.capo||'');setTuning(song.tuning||'');setDisplay(song.performance_display||'lyrics');
       setName(song.name);
@@ -181,7 +182,7 @@ export default function SongEditor() {
       if(isNew)navigate(`/song/${response.data.id}`);
     }catch(error){toast.error(typeof error.response?.data?.detail==='string'?error.response.data.detail:error.message||'Failed to save song');}finally{setSaving(false);}
   };
-  const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/#songs');};
+  const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/songs');};
 
   const deleteSong = async () => {
     if (!window.confirm("Delete this song? It will be removed from all set lists.")) return;
@@ -189,7 +190,7 @@ export default function SongEditor() {
     try {
       await axios.delete(`${API}/songs/${id}`);
       toast.success("Song deleted");
-      navigate('/');
+      navigate('/songs');
     } catch (error) {
       console.error("Error deleting song:", error);
       toast.error("Failed to delete song");

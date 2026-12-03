@@ -5,7 +5,7 @@ import info from '../buildInfo.json';
 import {chooseSetlist,workspaceFor} from '../workspaceNav.mjs';
 const API=`${process.env.REACT_APP_BACKEND_URL||''}/api`;
 const linkClass='rounded px-3 py-2 text-sm whitespace-nowrap hover:bg-zinc-800';
-const entries=[['/','Home'],['/repertoire','Songs'],['/gigs','Gigs'],['/rehearsals','Rehearsals'],['/music-import','Import'],['/offline','Offline'],['/backup','Settings']];
+const entries=[['/','Home'],['/songs','Songs'],['/gigs','Gigs'],['/rehearsals','Rehearsals'],['/music-import','Import'],['/offline','Offline'],['/backup','Settings']];
 const storageKey='stagehand.last-setlist';
 export default function WorkspaceNav(){
   const {pathname}=useLocation();
@@ -36,7 +36,7 @@ export default function WorkspaceNav(){
     finally{if(!c.signal.aborted)setLoading(false);}
   };
   const choose=id=>{setSelected(id);try{localStorage.setItem(storageKey,id);}catch{}};
-  const active=workspaceFor(pathname);
+  const active=workspaceFor(pathname)==='/repertoire'?'/songs':workspaceFor(pathname);
   const link=([path,label])=><a key={path} href={path} aria-current={active===path?'page':undefined} className={linkClass+(active===path?' bg-zinc-800 text-amber-300':' text-zinc-300')}>{label}</a>;
   // Full navigation links intentionally honor existing beforeunload guards on editors.
   return <nav ref={nav} aria-label="Main navigation" className="stagehand-global-nav sticky top-0 z-40 border-b border-zinc-800 bg-zinc-950 text-white px-3 py-2 print:hidden">
@@ -57,7 +57,7 @@ export default function WorkspaceNav(){
               <a className="flex-1 min-w-0 text-sm" href={'/setlist/'+encodeURIComponent(s.id)} onClick={()=>choose(s.id)}><span className="block break-words">{s.name}</span><span className="block text-xs text-zinc-400">{s.song_ids?.length||0} songs{selected===s.id?' · Selected':''}</span></a>
               {(s.song_ids?.length||0)>0&&<a className="shrink-0 rounded bg-emerald-700 px-3 py-2 text-xs" aria-label={'Perform '+s.name} href={'/prompter/'+encodeURIComponent(s.id)} onClick={()=>choose(s.id)}>Perform</a>}
             </div>)}</div>}
-            <a href="/?newSetlist=1" className="block rounded border border-amber-700 p-2 text-amber-300 text-center text-sm" data-testid="create-setlist-btn">+ New setlist</a>
+            <a href="/songs?newSetlist=1" className="block rounded border border-amber-700 p-2 text-amber-300 text-center text-sm" data-testid="create-setlist-btn">+ New setlist</a>
           </div>
         </details>
         {entries.slice(2).map(link)}

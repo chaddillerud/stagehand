@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
@@ -25,12 +25,13 @@ function Rating({value}) {
 }
 
 export default function Rehearsals() {
+  const requestedSession=useRef(new URLSearchParams(window.location.search).get("session"));
   const [sessions,setSessions]=useState([]),[songs,setSongs]=useState([]),[setlists,setSetlists]=useState([]),[workspace,setWorkspace]=useState({bands:[],gigs:[]});
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [band,setBand]=useState(''),[tab,setTab]=useState('sessions'),[query,setQuery]=useState(''),[rating,setRating]=useState('');
   const [selected,setSelected]=useState(''),[draft,setDraft]=useState(null),[completion,setCompletion]=useState(null),[sourceList,setSourceList]=useState('');
   const load=useCallback(async()=>{
-    try {const [a,b,c,d]=await Promise.all([axios.get(`${API}/rehearsals`),axios.get(`${API}/songs`),axios.get(`${API}/setlists`),axios.get(`${API}/gig-management`)]);setSessions(a.data);setSongs(b.data);setSetlists(c.data);setWorkspace(d.data);setError('');return true;}
+    try {const [a,b,c,d]=await Promise.all([axios.get(`${API}/rehearsals`),axios.get(`${API}/songs`),axios.get(`${API}/setlists`),axios.get(`${API}/gig-management`)]);setSessions(a.data);setSongs(b.data);setSetlists(c.data);setWorkspace(d.data);setError('');if(requestedSession.current){const target=a.data.find(x=>x.id===requestedSession.current);requestedSession.current=null;if(target){setBand(target.band_id||'');setSelected(target.id);}}return true;}
     catch(e){setError(errorText(e));return false;}finally{setLoading(false);}
   },[]);
   useEffect(()=>{load();},[load]);

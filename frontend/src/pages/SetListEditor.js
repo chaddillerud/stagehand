@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import {rememberWork} from "../home.mjs";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { ArrowLeft, Save, Trash2, Play, Plus, GripVertical, X, Printer, Music } from "lucide-react";
@@ -33,6 +34,7 @@ export default function SetListEditor() {
       
       if (signal.aborted) return;
       setSetlist(setlistRes.data);
+      rememberWork("setlist",setlistRes.data.id);
       setName(setlistRes.data.name);
       setAllSongs(allSongsRes.data);
 

@@ -2,6 +2,7 @@ import "@/App.css";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import WorkspaceNav from "./components/WorkspaceNav";
 import Dashboard from "./pages/Dashboard";
+import Home from "./pages/Home";
 import SetListEditor from "./pages/SetListEditor";
 import SongEditor from "./pages/SongEditor";
 import Teleprompter from "./pages/Teleprompter";
@@ -23,7 +24,8 @@ function App() {
       <BrowserRouter>
         <WorkspaceNav />
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<Home />} />
+          <Route path="/songs" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />
           <Route path="/gigs" element={<Gigs />} />
           <Route path="/rehearsals" element={<Rehearsals />} />

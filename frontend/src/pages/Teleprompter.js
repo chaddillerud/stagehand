@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
+import {rememberWork} from "../home.mjs";
 import axios from "axios";
 import { toast } from "sonner";
 import {prepareOfflineSet} from "../offlineScores.mjs";
@@ -125,6 +126,7 @@ export default function Teleprompter() {
         ? savedIndex : orderedSongs.findIndex(song => song.id === previousSession?.songId);
       setCurrentIndex(Number.isInteger(match) && match >= 0 ? match : 0);
       setSetlist(data.setlist);
+      rememberWork("setlist",data.setlist.id);
       setSongs(orderedSongs);
       setLoadedSetlistId(setlistId);
       if (data.missing_song_ids?.length) toast.warning('Some songs in this setlist are missing.');
@@ -586,7 +588,7 @@ export default function Teleprompter() {
     setPreparingOffline(true);
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.9.1');
+      const cache = await caches.open('stagehand-shell-v1.9.2');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       try{await prepareOfflineSet(setlist,songs,{api:API,onProgress:(n,total)=>{if(n===1||n===total||n%10===0)toast.info(`Saving PDF pages ${n}/${total}`);}});}
       catch(error){if(!window.confirm(`${error.message}\n\nSave a text-only offline copy instead?`))throw error;await prepareOfflineSet(setlist,songs,{api:API,withScores:false});}

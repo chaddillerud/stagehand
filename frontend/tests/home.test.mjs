@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {buildHome,rememberWork,readWork,eventDate,readPreference} from '../src/home.mjs';
+const bands=[{id:'a',name:'Alpha'},{id:'b',name:'Beta'}];
+const songs=[{id:'1',name:'One',bands:['Alpha'],updated_at:'2026-12-01T12:00:00Z'},{id:'2',name:'Two',updated_at:'2026-12-02T12:00:00Z'},{id:'3',name:'Three',bands:['Beta'],updated_at:'2026-12-03T12:00:00Z'}];
+const setlists=[{id:'x',name:'Alpha set',band:'',song_ids:['2']},{id:'y',name:'Beta set',band:'Beta',song_ids:['3']}];
+const gigs=[{id:'g',title:'Show',band_id:'a',date:'2027-01-01',status:'scheduled',sets:[{setlist_id:'x'},{setlist_id:'missing'}]},{id:'b',title:'Other',band_id:'b',date:'2026-12-04',status:'scheduled'},{id:'c',title:'Cancelled',band_id:'a',date:'2026-12-03',status:'cancelled'}];
+const rehearsals=[{id:'r',title:'Practice',band_id:'a',status:'planned',date:'2026-12-05',gig_id:'g'},{id:'done',title:'Completed',band_id:'a',status:'completed',date:'2026-12-03'}];
+const base={bands,songs,setlists,gigs,rehearsals,today:'2026-12-02'};
+test('real upcoming event, band filtering, linked sets, no deleted links',()=>{const h=buildHome({...base,bandId:'a'});assert.equal(h.next.id,'r');assert.deepEqual(h.nextLists.map(s=>s.id),['x']);assert.deepEqual(h.recentSongs.map(s=>s.id),['2','1']);assert.equal(h.play.id,'x');});
+test('all bands, invalid remembered focus and missing recent record',()=>{const h=buildHome({...base,bandId:'deleted',recent:{kind:'song',id:'deleted'},lastSetlist:'missing'});assert.equal(h.next.id,'b');assert.equal(h.band,null);assert.equal(h.resume,null);assert.deepEqual(h.recentSongs.map(s=>s.id),['3','2','1']);});
+test('resume valid latest work only within focus',()=>{assert.equal(buildHome({...base,bandId:'a',recent:{kind:'song',id:'1'}}).resume.record.id,'1');assert.equal(buildHome({...base,bandId:'a',recent:{kind:'song',id:'3'},lastSetlist:'x'}).resume.record.id,'x');});
+test('empty and past schedules, empty sets not playable',()=>{const h=buildHome({...base,today:'2028-01-01',setlists:[{id:'e',name:'Empty',song_ids:[]}]});assert.equal(h.next,null);assert.equal(h.play,null);assert.equal(buildHome({today:'2026-12-02'}).recentSongs.length,0);});
+test('browser preferences tolerate denied storage and malformed history',()=>{const m=new Map();const storage={getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)};rememberWork('setlist','x',storage);assert.deepEqual(readWork(storage),{kind:'setlist',id:'x'});assert.equal(readPreference('stagehand.last-setlist',storage),'x');rememberWork('song','2',storage);assert.equal(readWork(storage).id,'2');assert.equal(readWork({getItem:()=>'{bad'}),null);assert.doesNotThrow(()=>rememberWork('song','2',{setItem:()=>{throw Error('denied');}}));});
+test('calendar dates use local day and day difference independent of DST',()=>{assert.match(eventDate('2027-01-01','2026-12-02'),/30 days away/);assert.match(eventDate('2026-12-02','2026-12-02'),/Today/);});

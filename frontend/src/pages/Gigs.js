@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
@@ -33,12 +33,13 @@ function ProfileEditor({kind,items,busy,onSave}) {
 }
 
 export default function Gigs() {
+  const requestedGig=useRef(new URLSearchParams(window.location.search).get("gig"));
   const [data,setData]=useState(empty),[songs,setSongs]=useState([]),[setlists,setSetlists]=useState([]);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [tab,setTab]=useState('calendar'),[month,setMonth]=useState(localDay().slice(0,7)),[day,setDay]=useState('');
   const [selected,setSelected]=useState(''),[draft,setDraft]=useState(null),[completion,setCompletion]=useState(null),[postNotes,setPostNotes]=useState(''),[historyBand,setHistoryBand]=useState('');
   const load=useCallback(async()=>{
-    try{const [g,s,l]=await Promise.all([axios.get(`${API}/gig-management`),axios.get(`${API}/songs`),axios.get(`${API}/setlists`)]);setData(g.data);setSongs(s.data);setSetlists(l.data);setError('');return true;}
+    try{const [g,s,l]=await Promise.all([axios.get(`${API}/gig-management`),axios.get(`${API}/songs`),axios.get(`${API}/setlists`)]);setData(g.data);setSongs(s.data);setSetlists(l.data);setError('');if(requestedGig.current){const target=g.data.gigs.find(x=>x.id===requestedGig.current);requestedGig.current=null;if(target){setSelected(target.id);setMonth(target.date.slice(0,7));setDay('');setPostNotes(target.post_notes||'');}}return true;}
     catch(e){setError(message(e));return false;}finally{setLoading(false);}
   },[]);
   useEffect(()=>{load();},[load]);
