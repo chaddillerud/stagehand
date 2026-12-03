@@ -46,12 +46,15 @@ app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 
+from band_repertoire import BandId, BandProfile, build_band_repertoire_router
+
 # Define Models
 class LyricRevision(BaseModel):
     lyrics: str = Field(max_length=100000)
     saved_at: datetime
 
 class Song(BaseModel):
+    band_repertoire: dict[BandId, BandProfile] = Field(default_factory=dict, max_length=100)
     performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     score_file: str = Field(default="", pattern=r"^$|^score-[a-f0-9]{64}\.pdf$")
     score_pages: int = Field(default=0, ge=0, le=6)
@@ -682,7 +685,7 @@ async def restore_backup(backup: BackupData):
             if old_id is not None and (not isinstance(old_id, str) or (old_id and old_id in song_id_map)):
                 raise ValueError("Duplicate or invalid song ID")
             values = {k: raw[k] for k in Song.model_fields if k in raw and raw[k] is not None}
-            for k in ("id", "created_at", "updated_at", "audio_file", "score_file", "score_pages"):
+            for k in ("id", "created_at", "updated_at", "audio_file", "score_file", "score_pages", "band_repertoire"):
                 values.pop(k, None)
             values.setdefault("name", "Untitled")
             song = Song(**values)
@@ -779,6 +782,7 @@ async def application_version():
 from gig_routes import build_gig_router
 app.include_router(api_router)
 app.include_router(build_gig_router(db))
+app.include_router(build_band_repertoire_router(db))
 from rehearsal_routes import build_rehearsal_router
 app.include_router(build_rehearsal_router(db))
 from music_import_routes import build_music_import_router

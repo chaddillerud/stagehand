@@ -25,6 +25,8 @@ jobs:
       - run: python -m pip install fastapi==0.110.1 pydantic==2.12.5 email-validator==2.3.0 httpx==0.28.1
       - run: python -m py_compile backend/member_routes.py tests/member_smoke.py
       - run: python tests/test_member_security.py
+      - run: python -m py_compile backend/band_repertoire.py tests/band_repertoire_smoke.py
+      - run: python tests/test_band_repertoire.py
       - run: node --check frontend/public/stagehand-sw.js
       - run: node --test frontend/tests/*.test.mjs
       - run: yarn install --frozen-lockfile --network-timeout 600000
@@ -57,6 +59,7 @@ jobs:
           python tests/score_smoke.py
           python tests/backup_smoke.py
           python tests/member_smoke.py
+          python tests/band_repertoire_smoke.py
       - name: Check database outage handling
         run: |
           docker compose -p stagehand-validation -f compose.validation.yml stop mongodb

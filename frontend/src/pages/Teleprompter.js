@@ -591,7 +591,7 @@ export default function Teleprompter() {
     setPreparingOffline(true);
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v2.0.2');
+      const cache = await caches.open('stagehand-shell-v2.0.3');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       try{await prepareOfflineSet(snapshotSet,songs,{api:API,onProgress:(n,total)=>{if(n===1||n===total||n%10===0)toast.info(`Saving PDF pages ${n}/${total}`);}});}
       catch(error){if(!window.confirm(`${error.message}\n\nSave a text-only offline copy instead?`))throw error;await prepareOfflineSet(snapshotSet,songs,{api:API,withScores:false});}
