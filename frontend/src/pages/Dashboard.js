@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Archive, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle, Library, CalendarDays, CloudOff, ClipboardCheck } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 
@@ -10,15 +10,15 @@ const API = `${BACKEND_URL}/api`;
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [setlists, setSetlists] = useState([]);
   const [songs, setSongs] = useState([]);
-  const [showNewSetListModal, setShowNewSetListModal] = useState(false);
+  const [showNewSetListModal, setShowNewSetListModal] = useState(()=>new URLSearchParams(window.location.search).get("newSetlist")==="1");
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
   const [newSetListName, setNewSetListName] = useState("");
   const [selectedSongIds, setSelectedSongIds] = useState([]);
+  const [creatingSetlist,setCreatingSetlist]=useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -50,13 +50,11 @@ export default function Dashboard() {
   }, []);
   useEffect(()=>{if(!loading&&window.location.hash==='#songs')document.getElementById('songs')?.scrollIntoView();},[loading]);
 
+  useEffect(()=>{if(new URLSearchParams(window.location.search).get("newSetlist")==="1"){setShowNewSetListModal(true);navigate("/",{replace:true});}},[navigate]);
+
   const loadData = async () => {
     try {
-      const [setlistsRes, songsRes] = await Promise.all([
-        axios.get(`${API}/setlists`),
-        axios.get(`${API}/songs`)
-      ]);
-      setSetlists(setlistsRes.data);
+      const songsRes = await axios.get(`${API}/songs`);
       setSongs(songsRes.data);
       setLoading(false);
     } catch (error) {
@@ -67,25 +65,28 @@ export default function Dashboard() {
   };
 
   const createSetList = async () => {
+    if(creatingSetlist)return;
     if (!newSetListName.trim()) {
       toast.error("Please enter a set list name");
       return;
     }
 
+    setCreatingSetlist(true);
     try {
       const response = await axios.post(`${API}/setlists`, {
-        name: newSetListName,
+        name: newSetListName.trim(),
         song_ids: selectedSongIds
       });
-      setSetlists([...setlists, response.data]);
+      try{localStorage.setItem('stagehand.last-setlist',response.data.id);}catch{}
       setNewSetListName("");
       setSelectedSongIds([]);
       setShowNewSetListModal(false);
       toast.success(`Set list created with ${selectedSongIds.length} songs!`);
+      navigate(`/setlist/${response.data.id}`);
     } catch (error) {
       console.error("Error creating set list:", error);
       toast.error("Failed to create set list");
-    }
+    } finally {setCreatingSetlist(false);}
   };
 
   const toggleSongSelection = (songId) => {
@@ -102,19 +103,6 @@ export default function Dashboard() {
 
   const deselectAllSongs = () => {
     setSelectedSongIds([]);
-  };
-
-  const deleteSetList = async (id, name) => {
-    if (!window.confirm(`Delete "${name}"?`)) return;
-
-    try {
-      await axios.delete(`${API}/setlists/${id}`);
-      setSetlists(setlists.filter(s => s.id !== id));
-      toast.success(`"${name}" deleted`);
-    } catch (error) {
-      console.error("Error deleting set list:", error);
-      toast.error("Failed to delete set list");
-    }
   };
 
   const deleteSong = async (id, name) => {
@@ -193,20 +181,6 @@ export default function Dashboard() {
     }
   };
 
-  const duplicateSetlist = async (setlist) => {
-    try {
-      const response = await axios.post(`${API}/setlists`, {
-        name: `${setlist.name} (Copy)`,
-        song_ids: setlist.song_ids || []
-      });
-      setSetlists([...setlists, response.data]);
-      toast.success(`Duplicated "${setlist.name}"`);
-    } catch (error) {
-      console.error("Error duplicating setlist:", error);
-      toast.error("Failed to duplicate setlist");
-    }
-  };
-
   const clearAllData = async () => {
     const firstConfirm = window.confirm(
       "⚠️ WARNING: This will DELETE ALL songs and setlists!\n\nThis action cannot be undone.\n\nAre you sure?"
@@ -222,29 +196,13 @@ export default function Dashboard() {
     try {
       const response = await axios.delete(`${API}/clear-all`);
       setSongs([]);
-      setSetlists([]);
+      try{localStorage.removeItem("stagehand.last-setlist");}catch{}
       toast.success(`Cleared ${response.data.songs_deleted} songs and ${response.data.setlists_deleted} setlists`);
     } catch (error) {
       console.error("Error clearing data:", error);
       toast.error("Failed to clear all data");
       await loadData();
     }
-  };
-
-  const calculateTotalTime = (songIds) => {
-    let totalSeconds = 0;
-    songIds.forEach(songId => {
-      const song = songs.find(s => s.id === songId);
-      if (song && song.duration) {
-        const parts = song.duration.split(':');
-        if (parts.length === 2) {
-          totalSeconds += parseInt(parts[0]) * 60 + parseInt(parts[1]);
-        }
-      }
-    });
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins}:${String(secs).padStart(2, '0')}`;
   };
 
   if (loading) {
@@ -258,128 +216,12 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen p-4 md:p-8 lg:p-12">
       <div className="max-w-7xl mx-auto">
-        {/* Header with Logo */}
-        <div className="mb-8 border-b border-zinc-800 pb-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              {/* Logo */}
-              <div className="w-12 h-12 bg-gradient-to-br from-amber-500 to-violet-600 rounded-lg flex items-center justify-center">
-                <Music size={28} className="text-white" strokeWidth={2.5} />
-              </div>
-              <div>
-                <h1 className="text-4xl md:text-5xl font-oswald font-bold tracking-tight">
-                  <span className="brand-gradient">STAGEHAND</span>
-                </h1>
-                <p className="text-zinc-500 text-sm">Live Performance Management</p>
-                <BuildVersion />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <nav aria-label="Stagehand navigation" className="flex flex-wrap items-center gap-1 border-r border-zinc-800 pr-3 mr-1">
-                {[
-                  { label: "Songs", path: "/repertoire", icon: Library, description: "Song library and setlist planner" },
-                  { label: "Gigs", path: "/gigs", icon: CalendarDays, description: "Gigs and performance history" },
-                  { label: "Rehearsals", path: "/rehearsals", icon: ClipboardCheck, description: "Rehearsals and band-specific song readiness" },
-                  { label: "Import", path: "/music-import", icon: Upload, description: "Import music into songs" },
-                  { label: "Offline", path: "/offline", icon: CloudOff, description: "Offline setlists" },
-                  { label: "Settings", path: "/backup", icon: Archive, description: "Backup and recovery" }
-                ].map(({ label, path, icon: Icon, description }) => (
-                  <button
-                    key={path}
-                    type="button"
-                    onClick={() => navigate(path)}
-                    title={description}
-                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-300 hover:text-amber-400 hover:bg-zinc-800 transition-colors"
-                  >
-                    <Icon size={18} strokeWidth={1.5} />
-                    {label}
-                  </button>
-                ))}
-              </nav>
-              <button
-                data-testid="shortcuts-btn"
-                onClick={() => setShowShortcutsModal(true)}
-                title="Keyboard shortcuts (?)"
-                className="text-zinc-500 hover:text-amber-400 transition-colors p-2"
-              >
-                <HelpCircle size={20} strokeWidth={1.5} />
-              </button>
-              <button
-                data-testid="clear-all-data-btn"
-                onClick={clearAllData}
-                title="Clear all data"
-                className="text-zinc-500 hover:text-red-500 transition-colors p-2"
-              >
-                <Trash2 size={20} strokeWidth={1.5} />
-              </button>
-            </div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <BuildVersion />
+          <div className="flex items-center gap-2">
+            <button data-testid="shortcuts-btn" onClick={()=>setShowShortcutsModal(true)} title="Keyboard shortcuts (?)" className="text-zinc-400 hover:text-amber-400 p-2"><HelpCircle size={20}/></button>
+            <button data-testid="clear-all-data-btn" onClick={clearAllData} title="Clear all data" className="text-zinc-500 hover:text-red-500 p-2"><Trash2 size={20}/></button>
           </div>
-        </div>
-
-        {/* Set Lists Section */}
-        <div id="setlists" className="mb-16">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-2xl md:text-3xl font-oswald font-semibold tracking-tight text-white">
-              Set Lists
-            </h2>
-            <button
-              data-testid="create-setlist-btn"
-              onClick={() => setShowNewSetListModal(true)}
-              className="btn-primary rounded-lg px-5 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
-            >
-              <Plus size={18} strokeWidth={2.5} />
-              New Set List
-            </button>
-          </div>
-
-          {setlists.length === 0 ? (
-            <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-12 text-center">
-              <Music size={48} className="mx-auto mb-4 text-zinc-700" strokeWidth={1.5} />
-              <p className="text-zinc-500">No set lists yet. Create one to get started!</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {setlists.map((setlist) => (
-                <div
-                  key={setlist.id}
-                  data-testid={`setlist-card-${setlist.id}`}
-                  onClick={() => navigate(`/setlist/${setlist.id}`)}
-                  className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5 hover:border-amber-500/50 transition-all cursor-pointer group relative"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <h3 className="text-lg font-semibold text-white group-hover:text-amber-400 transition-colors flex-1">
-                      {setlist.name}
-                    </h3>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3 text-sm text-zinc-500">
-                      <span>{setlist.song_ids?.length || 0} songs</span>
-                      <span>•</span>
-                      <span>{calculateTotalTime(setlist.song_ids || [])}</span>
-                    </div>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-auto">
-                      <button
-                        data-testid={`duplicate-setlist-${setlist.id}`}
-                        onClick={(e) => { e.stopPropagation(); e.preventDefault(); duplicateSetlist(setlist); }}
-                        title="Duplicate"
-                        className="text-zinc-500 hover:text-violet-400 hover:bg-violet-500/10 p-2 rounded-lg transition-colors"
-                      >
-                        <Copy size={18} strokeWidth={1.5} />
-                      </button>
-                      <button
-                        data-testid={`delete-setlist-${setlist.id}`}
-                        onClick={(e) => { e.stopPropagation(); e.preventDefault(); deleteSetList(setlist.id, setlist.name); }}
-                        title="Delete"
-                        className="text-zinc-500 hover:text-red-400 hover:bg-red-500/10 p-2 rounded-lg transition-colors"
-                      >
-                        <Trash2 size={18} strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Songs Library Section */}
@@ -574,12 +416,14 @@ export default function Dashboard() {
               <button
                 data-testid="create-setlist-confirm"
                 onClick={createSetList}
+                disabled={creatingSetlist}
                 className="flex-1 btn-primary rounded-lg py-3 font-oswald uppercase tracking-wider"
               >
                 Create {selectedSongIds.length > 0 && `(${selectedSongIds.length} songs)`}
               </button>
               <button
                 data-testid="create-setlist-cancel"
+                disabled={creatingSetlist}
                 onClick={() => {
                   setShowNewSetListModal(false);
                   setNewSetListName("");

@@ -586,7 +586,7 @@ export default function Teleprompter() {
     setPreparingOffline(true);
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v1.9.0');
+      const cache = await caches.open('stagehand-shell-v1.9.1');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
       try{await prepareOfflineSet(setlist,songs,{api:API,onProgress:(n,total)=>{if(n===1||n===total||n%10===0)toast.info(`Saving PDF pages ${n}/${total}`);}});}
       catch(error){if(!window.confirm(`${error.message}\n\nSave a text-only offline copy instead?`))throw error;await prepareOfflineSet(setlist,songs,{api:API,withScores:false});}
@@ -1054,7 +1054,7 @@ export default function Teleprompter() {
 
   if (loadError || !setlist || songs.length === 0) {
     return (
-      <div className="h-screen flex items-center justify-center bg-black text-white">
+      <div className="stagehand-player flex items-center justify-center bg-black text-white">
         <div className="text-center">
           <div className="text-2xl font-mono mb-2">{loadError || (setlist ? 'SET LIST IS EMPTY' : 'LOADING SET LIST...')}</div>
           {(loadError || setlist) && <button className="p-3 border border-zinc-500" onClick={() => window.location.reload()}>Retry</button>}
@@ -1074,7 +1074,8 @@ export default function Teleprompter() {
 
   return (
     <div
-      className={`h-screen w-full ${styles.bg} ${styles.text} overflow-hidden flex flex-col relative`}
+      data-stagehand-performance={stageView||stageLocked?"true":"false"}
+      className={`stagehand-player w-full ${styles.bg} ${styles.text} overflow-hidden flex flex-col relative`}
       onMouseMove={handleMouseMove}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}

@@ -16,8 +16,12 @@ export default function SetListEditor() {
   const [name, setName] = useState("");
   const [showAddSongModal, setShowAddSongModal] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [busy,setBusy]=useState(false);
+  const dirty=!!setlist&&(name!==setlist.name||JSON.stringify(songs.map(s=>s.id))!==JSON.stringify(setlist.song_ids||[]));
+  useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
 
   useEffect(() => {
+    setLoading(true);setSetlist(null);
     const controller = new AbortController();
   const loadData = async () => {
     const signal = controller.signal;
@@ -70,10 +74,11 @@ export default function SetListEditor() {
 
   const saveSetList = async () => {
     try {
-      await axios.put(`${API}/setlists/${id}`, {
+      const {data}=await axios.put(`${API}/setlists/${id}`, {
         name,
         song_ids: songs.map(s => s.id)
       });
+      setSetlist(data);
       toast.success("Set list saved!");
       return true;
     } catch (error) {
@@ -95,7 +100,21 @@ export default function SetListEditor() {
   };
 
   const openSongEditor = (songId) => {
-    navigate(`/song/${songId}`);
+    if(!dirty||window.confirm('Discard unsaved setlist changes?'))navigate(`/song/${songId}`);
+  };
+  const duplicateSetlist=async()=>{
+    if(!setlist||busy)return;
+    if(dirty&&!window.confirm('Duplicate the last saved setlist, discarding unsaved changes?'))return;
+    setBusy(true);
+    try{const {data}=await axios.post(`${API}/setlists`,{name:setlist.name+' (Copy)',song_ids:setlist.song_ids||[],band:setlist.band||'',venue:setlist.venue||'',gig_date:setlist.gig_date||'',show_notes:setlist.show_notes||''});
+      try{localStorage.setItem('stagehand.last-setlist',data.id);}catch{}toast.success('Setlist duplicated');navigate(`/setlist/${data.id}`);
+    }catch(e){toast.error('Failed to duplicate setlist');}finally{setBusy(false);}
+  };
+  const deleteSetlist=async()=>{
+    if(!setlist||busy||!window.confirm(`Delete "${setlist.name}"? Songs will remain in the library.`))return;
+    setBusy(true);
+    try{await axios.delete(`${API}/setlists/${id}`);try{if(localStorage.getItem('stagehand.last-setlist')===id)localStorage.removeItem('stagehand.last-setlist');}catch{}toast.success('Setlist deleted');navigate('/');}
+    catch(e){toast.error('Failed to delete setlist');}finally{setBusy(false);}
   };
 
   const moveSong = (index, direction) => {
@@ -160,7 +179,7 @@ export default function SetListEditor() {
         <div className="mb-8">
           <button
             data-testid="back-to-dashboard"
-            onClick={() => navigate('/')}
+            onClick={() => {if(!dirty||window.confirm('Discard unsaved setlist changes?'))navigate('/');}}
             className="text-zinc-400 hover:text-white transition-colors mb-4 flex items-center gap-2 text-sm"
           >
             <ArrowLeft size={18} strokeWidth={1.5} />
@@ -207,6 +226,9 @@ export default function SetListEditor() {
               <Play size={20} strokeWidth={2.5} />
               Open Teleprompter
             </button>
+            <button type="button" disabled={busy||!setlist} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm" onClick={duplicateSetlist} data-testid={`duplicate-setlist-${id}`}>Duplicate</button>
+            <button type="button" disabled={busy||!setlist} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-red-400" onClick={deleteSetlist} data-testid={`delete-setlist-${id}`}>Delete</button>
+            {dirty&&<span className="text-xs text-amber-400 self-center">Unsaved changes</span>}
             <a href={`/charts?setlist=${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-zinc-700 px-3 py-2 text-sm self-center" title="Print key reference for the last saved setlist">Key sheet ↗</a>
           </div>
         </div>

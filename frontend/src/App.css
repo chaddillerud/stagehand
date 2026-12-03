@@ -2,3 +2,12 @@
     min-height: 100vh;
     background: #09090b;
 }
+
+/* The shared menu remains mounted; stage, lock, fullscreen and printed views hide it. */
+.stagehand-player { height: calc(100vh - var(--stagehand-nav-height, 0px)); height: calc(100dvh - var(--stagehand-nav-height, 0px)); }
+.App:has([data-stagehand-performance="true"]) .stagehand-global-nav,
+:fullscreen .stagehand-global-nav { display: none !important; }
+.App:has([data-stagehand-performance="true"]) .stagehand-player,
+:fullscreen .stagehand-player { height: 100vh; height: 100dvh; }
+#songs { scroll-margin-top: calc(var(--stagehand-nav-height, 0px) + 12px); }
+@media print { .stagehand-global-nav { display: none !important; } }

@@ -87,7 +87,7 @@ export default function OfflinePlayer() {
       <button className={button} onClick={async()=>{if(window.confirm('Remove the offline copy and its downloaded PDF pages from this device?')){await removeOfflineSet(r.id);setRecords(listSnapshots());}}}>Remove</button>
     </div>)}
   </main>;
-  return <main className="h-screen bg-black text-white flex flex-col overflow-hidden">
+  return <main data-stagehand-performance={locked?"true":"false"} className="stagehand-player bg-black text-white flex flex-col overflow-hidden">
     <header className="p-3 border-b border-zinc-700 flex flex-wrap gap-3 items-center">
       {!locked && <Link to="/offline" className="text-yellow-400">Saved setlists</Link>}
       <span className="text-amber-400">OFFLINE COPY · {index+1}/{count}</span>
