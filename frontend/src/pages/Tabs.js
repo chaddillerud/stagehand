@@ -3,6 +3,7 @@ import {Link,useParams} from 'react-router-dom';
 import axios from 'axios';
 import {toast} from 'sonner';
 import TabView from '../components/TabView';
+import ScoreView from '../components/ScoreView';
 import {normalizeTab,validSource,tabStats} from '../tabs.mjs';
 const API=`${process.env.REACT_APP_BACKEND_URL||''}/api`;
 const field='w-full rounded-lg border border-zinc-700 bg-zinc-900 text-white p-2';
@@ -29,6 +30,6 @@ export default function Tabs(){
       <label className="block">Paste or edit tab<textarea className={`${field} font-mono whitespace-pre overflow-x-auto`} style={{tabSize:4}} wrap="off" rows={14} maxLength={100000} value={text} disabled={busy} onChange={e=>setText(e.target.value)} placeholder={'e|----------------|\nB|----------------|\nG|----------------|\nD|----------------|\nA|----------------|\nE|----------------|'}/></label>
       <div className="flex flex-wrap gap-3 items-center"><button className={`${button} text-amber-300 border-amber-600`} disabled={busy||!dirty}>{busy?'Saving…':'Save tab'}</button><button type="button" className={button} disabled={!text} onClick={download}>Export text</button><button type="button" className={button} disabled={!text} onClick={()=>window.print()}>Print preview</button>{dirty&&<span className="text-amber-400 text-sm">Unsaved draft</span>}</div>
       <p className="text-sm text-zinc-400">{tabStats(text).lines} lines · {tabStats(text).strings} string lines detected. Spacing is preserved; tablature is not automatically transposed. Guitar Pro binary files and URL fetching are not supported.</p>
-    </form><section className="tab-paper border border-zinc-800 rounded-xl p-4 space-y-3"><div className="flex flex-wrap justify-between items-center"><h2 className="text-xl font-bold">{song?.name||name||'Tab preview'}</h2><label className="tab-tools">Font size <input type="range" min="12" max="36" value={font} onChange={e=>setFont(Number(e.target.value))}/></label></div><TabView text={text} font={font}/></section></>}
+    </form><section className="tab-paper border border-zinc-800 rounded-xl p-4 space-y-3"><div className="flex flex-wrap justify-between items-center"><h2 className="text-xl font-bold">{song?.name||name||'Tab preview'}</h2><label className="tab-tools">Font size <input type="range" min="12" max="36" value={font} onChange={e=>setFont(Number(e.target.value))}/></label></div><TabView text={text} font={font}/></section>{song?.score_file&&<section className="border border-zinc-800 rounded-xl p-4"><h2 className="text-xl font-bold">Original PDF</h2><a className="text-amber-300 underline" href={`${API}/scores/${encodeURIComponent(song.id)}/download`}>Download original PDF</a><ScoreView song={song}/></section>}</>}
   </div></main>;
 }

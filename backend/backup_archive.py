@@ -29,8 +29,18 @@ def require(condition, message):
 def safe_audio(name):
     return isinstance(name, str) and bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_. -]{0,199}', name)) and '..' not in name and Path(name).suffix.lower() in EXTENSIONS
 
+def safe_score(name):
+    return isinstance(name, str) and bool(re.fullmatch(r"score-[a-f0-9]{64}\.pdf", name))
+
+def safe_media(name):
+    return safe_audio(name) or safe_score(name)
+
+def validate_score_hash(name, entry):
+    if safe_score(name):
+        require(entry["sha256"] == name[6:-4] and 0 < entry["size"] <= 15*1024*1024, "Invalid original PDF checksum or size")
+
 def safe_file(root, name):
-    require(safe_audio(name), 'Unsafe audio filename')
+    require(safe_media(name), 'Unsafe media filename')
     path = root / name
     require(not path.is_symlink(), 'Audio symlinks are not supported')
     return path
@@ -101,12 +111,15 @@ def validate_library(library):
             if collection == 'songs':
                 ref = row.get('audio_file', '')
                 require(isinstance(ref, str) and (not ref or safe_audio(ref)), 'Invalid song audio reference')
+                score = row.get('score_file', '')
+                pages = row.get('score_pages', 0)
+                require(isinstance(score, str) and (not score or safe_score(score)) and type(pages) is int and ((not score and pages == 0) or (bool(score) and 1 <= pages <= 6)), 'Invalid original PDF reference')
             if collection in ('setlists', 'stagehand_rehearsals'):
                 require(isinstance(row.get('song_ids', []), list) and all(isinstance(x, str) for x in row.get('song_ids', [])), 'Invalid song references')
     require(sum(map(len, library.values())) <= MAX_ROWS, 'Too many records')
 
 def missing_audio(library, names):
-    return [{'song_id': s['id'], 'song': s['name'], 'filename': s['audio_file']} for s in library['songs'] if s.get('audio_file') and s['audio_file'] not in names]
+    return [{'song_id': s['id'], 'song': s['name'], 'filename': s[field]} for s in library['songs'] for field in ('audio_file', 'score_file') if s.get(field) and s[field] not in names]
 
 def free_space(path, needed):
     require(shutil.disk_usage(path).free >= needed + 64*1024*1024, 'Insufficient temporary disk space; choose a smaller backup or free space')
@@ -119,7 +132,7 @@ def create_archive(path, library, audio_root, identity):
     files = []
     ignored = []
     for f in sorted(audio_root.iterdir(), key=lambda p:p.name):
-        if f.is_symlink() or not f.is_file() or not safe_audio(f.name):
+        if f.is_symlink() or not f.is_file() or not safe_media(f.name):
             if f.is_file() or f.is_symlink():
                 ignored.append(f.name)
             continue
@@ -142,6 +155,7 @@ def create_archive(path, library, audio_root, identity):
                     h.update(chunk); dest.write(chunk)
             require(size == f.stat().st_size, 'Audio changed during backup')
             entries[f.name]={'size':size,'sha256':h.hexdigest()}
+            validate_score_hash(f.name, entries[f.name])
         manifest={'format':'stagehand-portable','schema':1,'created_at':datetime.now(timezone.utc).isoformat(), 'application':identity,
                   'library':{'size':len(raw),'sha256':digest(raw)},'counts':{k:len(v) for k,v in library.items()},'audio':entries,
                   'missing_audio':missing_audio(library, entries),'ignored_files':ignored}
@@ -162,7 +176,7 @@ def verify_archive(path):
             for i in infos:
                 require(not i.is_dir() and not stat.S_ISLNK(i.external_attr >> 16) and not (i.flag_bits & 1), 'Unsupported ZIP entry')
                 require(i.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED), 'Unsupported compression')
-                require(i.filename in ('manifest.json','library.json') or (i.filename.startswith('audio/') and safe_audio(i.filename[6:])), 'Unexpected or unsafe ZIP path')
+                require(i.filename in ('manifest.json','library.json') or (i.filename.startswith('audio/') and safe_media(i.filename[6:])), 'Unexpected or unsafe ZIP path')
             require(z.getinfo('manifest.json').file_size<=MAX_JSON and z.getinfo('library.json').file_size<=MAX_JSON,'Archive metadata too large')
             manifest=decode(z.read('manifest.json'))
             require(isinstance(manifest,dict) and manifest.get('format')=='stagehand-portable' and manifest.get('schema')==1,'Unsupported backup format')
@@ -173,7 +187,8 @@ def verify_archive(path):
             audio=manifest.get('audio')
             require(isinstance(audio,dict) and set(names)=={'manifest.json','library.json'}|{'audio/'+n for n in audio},'Audio inventory mismatch')
             for name, expected in audio.items():
-                require(safe_audio(name),'Unsafe audio filename')
+                require(safe_media(name),'Unsafe media filename')
+                validate_score_hash(name, expected)
                 with z.open('audio/'+name) as src:
                     require(hash_stream(src)==expected,'Audio checksum mismatch: '+name)
             require(manifest.get('missing_audio')==missing_audio(library,audio),'Missing audio inventory mismatch')

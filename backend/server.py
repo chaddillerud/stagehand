@@ -52,6 +52,8 @@ class LyricRevision(BaseModel):
     saved_at: datetime
 
 class Song(BaseModel):
+    score_file: str = Field(default="", pattern=r"^$|^score-[a-f0-9]{64}\.pdf$")
+    score_pages: int = Field(default=0, ge=0, le=6)
     tab_text: str = Field(default="", max_length=100000)
     tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
     chord_chart: str = Field(default="", max_length=100000)
@@ -65,7 +67,7 @@ class Song(BaseModel):
     arrangement_of: str = Field(default="", max_length=100)
     lyric_history: List[LyricRevision] = Field(default_factory=list, max_length=10)
     model_config = ConfigDict(extra="ignore")
-    
+
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     artist: str = ""
@@ -134,7 +136,7 @@ class SetList(BaseModel):
     gig_date: str = Field(default="", max_length=30)
     show_notes: str = Field(default="", max_length=4000)
     model_config = ConfigDict(extra="ignore")
-    
+
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     song_ids: List[str] = []
@@ -168,24 +170,24 @@ class AudioTranscribeRequest(BaseModel):
 async def create_song(input: SongCreate):
     song_dict = input.model_dump(exclude_none=True)
     song_obj = Song(**song_dict)
-    
+
     doc = song_obj.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
     doc['updated_at'] = doc['updated_at'].isoformat()
-    
+
     await db.songs.insert_one(doc)
     return song_obj
 
 @api_router.get("/songs", response_model=List[Song])
 async def get_songs():
     songs = await db.songs.find({}, {"_id": 0}).to_list(length=None)
-    
+
     for song in songs:
         if isinstance(song['created_at'], str):
             song['created_at'] = datetime.fromisoformat(song['created_at'])
         if isinstance(song['updated_at'], str):
             song['updated_at'] = datetime.fromisoformat(song['updated_at'])
-    
+
     return songs
 
 @api_router.get("/songs/{song_id}", response_model=Song)
@@ -193,12 +195,12 @@ async def get_song(song_id: str):
     song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
-    
+
     if isinstance(song['created_at'], str):
         song['created_at'] = datetime.fromisoformat(song['created_at'])
     if isinstance(song['updated_at'], str):
         song['updated_at'] = datetime.fromisoformat(song['updated_at'])
-    
+
     return song
 
 @api_router.put("/songs/{song_id}", response_model=Song)
@@ -206,7 +208,7 @@ async def update_song(song_id: str, input: SongUpdate):
     song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
-    
+
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
@@ -220,13 +222,13 @@ async def update_song(song_id: str, input: SongUpdate):
         result = await db.songs.update_one(query, update)
         if not result.matched_count:
             raise HTTPException(status_code=409, detail="Song changed while saving; reload and retry")
-    
+
     updated_song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if isinstance(updated_song['created_at'], str):
         updated_song['created_at'] = datetime.fromisoformat(updated_song['created_at'])
     if isinstance(updated_song['updated_at'], str):
         updated_song['updated_at'] = datetime.fromisoformat(updated_song['updated_at'])
-    
+
     return updated_song
 
 @api_router.delete("/songs/{song_id}")
@@ -234,22 +236,22 @@ async def delete_song(song_id: str):
     result = await db.songs.delete_one({"id": song_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Song not found")
-    
+
     # Remove from all setlists
     await db.setlists.update_many({}, {"$pull": {"song_ids": song_id}})
-    
+
     return {"message": "Song deleted successfully"}
 
 @api_router.post("/songs/import", status_code=201)
 async def import_song(file: UploadFile = File(...)):
     if not file.filename.endswith('.txt'):
         raise HTTPException(status_code=400, detail="Only .txt files are supported")
-    
+
     content = await file.read()
     text = content.decode('utf-8')
-    
+
     lines = text.strip().split('\n')
-    
+
     # Try to parse first line as "Title - Artist" or just "Title"
     if lines:
         first_line = lines[0].strip()
@@ -264,7 +266,7 @@ async def import_song(file: UploadFile = File(...)):
             lyrics = '\n'.join(lines[1:]).strip()
     else:
         raise HTTPException(status_code=400, detail="Empty file")
-    
+
     song_data = SongCreate(name=name, artist=artist, lyrics=lyrics)
     return await create_song(song_data)
 
@@ -273,7 +275,7 @@ async def import_song(file: UploadFile = File(...)):
 @api_router.post("/songs/from-audio")
 async def create_song_from_audio(file: UploadFile = File(...)):
     """Create a new song from an audio file - transcribes lyrics and extracts duration"""
-    
+
     # Validate file type
     allowed_extensions = ['.mp3', '.wav', '.m4a', '.mp4', '.ogg', '.flac', '.aac']
     file_ext = os.path.splitext(file.filename)[1].lower()
@@ -282,23 +284,23 @@ async def create_song_from_audio(file: UploadFile = File(...)):
             status_code=400,
             detail=f"Unsupported file type. Allowed: {', '.join(allowed_extensions)}"
         )
-    
+
     # Read file content
     content = await file.read()
-    
+
     # Check file size (50MB limit)
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
-    
+
     # Generate song ID and filename
     song_id = str(uuid.uuid4())
     audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}{file_ext}"
     audio_path = AUDIO_STORAGE_DIR / audio_filename
-    
+
     # Save file
     with open(audio_path, "wb") as f:
         f.write(content)
-    
+
     # Extract duration from audio file using mutagen
     extracted_duration = ""
     try:
@@ -310,7 +312,7 @@ async def create_song_from_audio(file: UploadFile = File(...)):
             extracted_duration = f"{mins}:{secs:02d}"
     except Exception as e:
         logger.warning(f"Could not extract duration from audio: {e}")
-    
+
     # Transcribe audio
     transcribed_lyrics = ""
     try:
@@ -329,10 +331,10 @@ async def create_song_from_audio(file: UploadFile = File(...)):
         logger.info(f"Transcribed audio for new song {song_id}")
     except Exception as e:
         logger.warning(f"Could not transcribe audio: {e}")
-    
+
     # Use filename (without extension) as default song name
     default_name = os.path.splitext(file.filename)[0]
-    
+
     # Create song document
     song_doc = {
         "id": song_id,
@@ -347,13 +349,13 @@ async def create_song_from_audio(file: UploadFile = File(...)):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
-    
+
     await db.songs.insert_one(song_doc)
-    
+
     # Return without _id
     if "_id" in song_doc:
         del song_doc["_id"]
-    
+
     return song_doc
 
 
@@ -361,12 +363,12 @@ async def create_song_from_audio(file: UploadFile = File(...)):
 @api_router.post("/songs/{song_id}/audio")
 async def upload_song_audio(song_id: str, transcribe: bool = False, file: UploadFile = File(...)):
     """Upload a practice audio file for a song, extract duration, and optionally transcribe to lyrics"""
-    
+
     # Check song exists
     song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
-    
+
     # Validate file type
     allowed_extensions = ['.mp3', '.wav', '.m4a', '.mp4', '.ogg', '.flac', '.aac']
     file_ext = os.path.splitext(file.filename)[1].lower()
@@ -375,24 +377,24 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
             status_code=400,
             detail=f"Unsupported file type. Allowed: {', '.join(allowed_extensions)}"
         )
-    
+
     # Read file content
     content = await file.read()
-    
+
     # Check file size (50MB limit for practice tracks)
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
-    
+
     # Preserve the previous recording during replacement. Orphans are retained for safety.
-    
+
     # Generate unique filename
     audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}{file_ext}"
     audio_path = AUDIO_STORAGE_DIR / audio_filename
-    
+
     # Save file
     with open(audio_path, "wb") as f:
         f.write(content)
-    
+
     # Extract duration from audio file using mutagen
     extracted_duration = None
     try:
@@ -404,7 +406,7 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
             extracted_duration = f"{mins}:{secs:02d}"
     except Exception as e:
         logger.warning(f"Could not extract duration from audio: {e}")
-    
+
     # Transcribe audio if requested
     transcribed_lyrics = None
     if transcribe:
@@ -424,7 +426,7 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
             logger.info(f"Transcribed audio for song {song_id}")
         except Exception as e:
             logger.warning(f"Could not transcribe audio: {e}")
-    
+
     # Update song with audio file reference and duration if extracted
     update_data = {
         "audio_file": audio_filename,
@@ -434,9 +436,9 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
         update_data["duration"] = extracted_duration
     if transcribed_lyrics:
         update_data["lyrics"] = transcribed_lyrics
-    
+
     await db.songs.update_one({"id": song_id}, {"$set": update_data})
-    
+
     return {
         "message": "Audio uploaded successfully",
         "audio_file": audio_filename,
@@ -448,41 +450,48 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, file: Upload
 @api_router.delete("/songs/{song_id}/audio")
 async def delete_song_audio(song_id: str):
     """Delete a song's practice audio file"""
-    
+
     song = await db.songs.find_one({"id": song_id}, {"_id": 0})
     if not song:
         raise HTTPException(status_code=404, detail="Song not found")
-    
+
     if not song.get('audio_file'):
         raise HTTPException(status_code=404, detail="No audio file to delete")
-    
+
+    # PDF originals cannot be removed through the audio endpoint.
+    from backup_archive import safe_audio
+    if not safe_audio(song['audio_file']):
+        raise HTTPException(status_code=400, detail="Invalid audio reference")
     # Delete file
     audio_path = AUDIO_STORAGE_DIR / song['audio_file']
     if audio_path.exists():
         audio_path.unlink()
-    
+
     # Update song
     await db.songs.update_one(
         {"id": song_id},
         {"$set": {"audio_file": "", "updated_at": datetime.now(timezone.utc).isoformat()}}
     )
-    
+
     return {"message": "Audio deleted successfully"}
 
 
 @api_router.get("/audio/{filename}")
 async def get_audio_file(filename: str):
     """Stream an audio file"""
-    
+
     # Validate filename (prevent path traversal)
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
-    
+
+    from backup_archive import safe_audio
+    if not safe_audio(filename):
+        raise HTTPException(status_code=404, detail="Audio file not found")
     audio_path = AUDIO_STORAGE_DIR / filename
-    
+
     if not audio_path.exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
-    
+
     # Determine media type
     ext = audio_path.suffix.lower()
     media_types = {
@@ -495,7 +504,7 @@ async def get_audio_file(filename: str):
         '.aac': 'audio/aac'
     }
     media_type = media_types.get(ext, 'audio/mpeg')
-    
+
     return FileResponse(
         path=audio_path,
         media_type=media_type,
@@ -505,7 +514,7 @@ async def get_audio_file(filename: str):
 @api_router.post("/songs/transcribe-audio", status_code=201)
 async def transcribe_audio(file: UploadFile = File(...)):
     """Transcribe audio file (.mp3, .wav, etc.) to lyrics using OpenAI Whisper"""
-    
+
     # Validate file type
     allowed_extensions = ['.mp3', '.wav', '.m4a', '.mp4', '.mpeg', '.mpga', '.webm']
     file_ext = os.path.splitext(file.filename)[1].lower()
@@ -514,21 +523,21 @@ async def transcribe_audio(file: UploadFile = File(...)):
             status_code=400,
             detail=f"Unsupported file type. Allowed: {', '.join(allowed_extensions)}"
         )
-    
+
     # Check file size (25MB limit)
     content = await file.read()
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
-    
+
     try:
         # Initialize OpenAI transcription client
         stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        
+
         # Save to temp file
         with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as tmp_file:
             tmp_file.write(content)
             tmp_path = tmp_file.name
-        
+
         # Transcribe
         with open(tmp_path, "rb") as audio_file:
             response = await stt.audio.transcriptions.create(
@@ -536,29 +545,29 @@ async def transcribe_audio(file: UploadFile = File(...)):
                 model="whisper-1",
                 response_format="text"
             )
-        
+
         # Clean up temp file
         os.unlink(tmp_path)
-        
+
         # Extract text from response (handle both string and object)
         if isinstance(response, str):
             transcribed_text = response
         else:
             # If it's an object, try to get the text attribute
             transcribed_text = getattr(response, 'text', str(response))
-        
+
         # Parse filename for song name (remove extension)
         song_name = os.path.splitext(file.filename)[0]
-        
+
         # Create song with transcribed lyrics
         song_data = SongCreate(
             name=song_name,
             artist="",
             lyrics=transcribed_text
         )
-        
+
         return await create_song(song_data)
-        
+
     except Exception as e:
         logger.error(f"Transcription error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
@@ -574,24 +583,24 @@ async def transcribe_audio_url(request: AudioTranscribeRequest):
 async def create_setlist(input: SetListCreate):
     setlist_dict = input.model_dump(exclude_none=True)
     setlist_obj = SetList(**setlist_dict)
-    
+
     doc = setlist_obj.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
     doc['updated_at'] = doc['updated_at'].isoformat()
-    
+
     await db.setlists.insert_one(doc)
     return setlist_obj
 
 @api_router.get("/setlists", response_model=List[SetList])
 async def get_setlists():
     setlists = await db.setlists.find({}, {"_id": 0}).to_list(length=None)
-    
+
     for setlist in setlists:
         if isinstance(setlist['created_at'], str):
             setlist['created_at'] = datetime.fromisoformat(setlist['created_at'])
         if isinstance(setlist['updated_at'], str):
             setlist['updated_at'] = datetime.fromisoformat(setlist['updated_at'])
-    
+
     return setlists
 
 @api_router.get("/setlists/{setlist_id}", response_model=SetList)
@@ -599,12 +608,12 @@ async def get_setlist(setlist_id: str):
     setlist = await db.setlists.find_one({"id": setlist_id}, {"_id": 0})
     if not setlist:
         raise HTTPException(status_code=404, detail="SetList not found")
-    
+
     if isinstance(setlist['created_at'], str):
         setlist['created_at'] = datetime.fromisoformat(setlist['created_at'])
     if isinstance(setlist['updated_at'], str):
         setlist['updated_at'] = datetime.fromisoformat(setlist['updated_at'])
-    
+
     return setlist
 
 @api_router.get("/setlists/{setlist_id}/performance")
@@ -625,18 +634,18 @@ async def update_setlist(setlist_id: str, input: SetListUpdate):
     setlist = await db.setlists.find_one({"id": setlist_id}, {"_id": 0})
     if not setlist:
         raise HTTPException(status_code=404, detail="SetList not found")
-    
+
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
         await db.setlists.update_one({"id": setlist_id}, {"$set": update_data})
-    
+
     updated_setlist = await db.setlists.find_one({"id": setlist_id}, {"_id": 0})
     if isinstance(updated_setlist['created_at'], str):
         updated_setlist['created_at'] = datetime.fromisoformat(updated_setlist['created_at'])
     if isinstance(updated_setlist['updated_at'], str):
         updated_setlist['updated_at'] = datetime.fromisoformat(updated_setlist['updated_at'])
-    
+
     return updated_setlist
 
 @api_router.delete("/setlists/{setlist_id}")
@@ -644,7 +653,7 @@ async def delete_setlist(setlist_id: str):
     result = await db.setlists.delete_one({"id": setlist_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="SetList not found")
-    
+
     return {"message": "SetList deleted successfully"}
 
 
@@ -666,7 +675,7 @@ async def restore_backup(backup: BackupData):
             if old_id is not None and (not isinstance(old_id, str) or (old_id and old_id in song_id_map)):
                 raise ValueError("Duplicate or invalid song ID")
             values = {k: raw[k] for k in Song.model_fields if k in raw and raw[k] is not None}
-            for k in ("id", "created_at", "updated_at", "audio_file"):
+            for k in ("id", "created_at", "updated_at", "audio_file", "score_file", "score_pages"):
                 values.pop(k, None)
             values.setdefault("name", "Untitled")
             song = Song(**values)
@@ -702,7 +711,7 @@ async def clear_all_data():
         raise HTTPException(status_code=403, detail="Bulk deletion is disabled by server configuration.")
     songs_result = await db.songs.delete_many({})
     setlists_result = await db.setlists.delete_many({})
-    
+
     return {
         "message": "All data cleared",
         "songs_deleted": songs_result.deleted_count,
@@ -767,6 +776,8 @@ from rehearsal_routes import build_rehearsal_router
 app.include_router(build_rehearsal_router(db))
 from music_import_routes import build_music_import_router
 app.include_router(build_music_import_router(db, Song))
+from score_routes import build_score_router
+app.include_router(build_score_router(db, AUDIO_STORAGE_DIR, Song))
 
 # v1.8: protect a consistent archive against writes through this single app process.
 from backup_routes import build_backup_router

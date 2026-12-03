@@ -14,6 +14,8 @@ class MusicImport(BaseModel):
     chord_chart: str | None = Field(default=None, max_length=100000)
     chart_key: str | None = Field(default=None, pattern=r'^[A-G][#b]?m?$', max_length=8)
     lyrics: str | None = Field(default=None, max_length=100000)
+    tuning: str | None = Field(default=None, max_length=100)
+    capo: str | None = Field(default=None, max_length=30)
 
 
 def build_music_import_router(db, song_model):
@@ -54,6 +56,8 @@ def build_music_import_router(db, song_model):
         if data.tab_source_url: fields['tab_source_url']=data.tab_source_url
         if data.chord_chart: fields.update(chord_chart=data.chord_chart, chart_key=data.chart_key)
         if data.lyrics: fields['lyrics']=data.lyrics
+        if data.tuning: fields['tuning']=data.tuning
+        if data.capo: fields['capo']=data.capo
         if any('\x00' in value for value in fields.values()): raise HTTPException(422, 'Invalid text content')
         # Existing nonblank content is never replaced, including source link and chart key.
         for key,value in fields.items():
