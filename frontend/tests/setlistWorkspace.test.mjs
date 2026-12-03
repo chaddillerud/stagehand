@@ -1,0 +1,9 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {setDraft,draftChanged,fromTemplate,reorder,orderedRows,sameSavedVersion,validateDraft} from '../src/setlistWorkspace.mjs';
+const base={id:'s',updated_at:'2026-12-02T00:00:00Z',name:'Set A',band:'Band A',venue:'Club',gig_date:'2027-01-01',show_notes:'Notes',song_ids:['x','missing','x','y']};
+test('editing retains full ordered IDs and duplicate occurrences without mutating saved record',()=>{const d=setDraft(base);assert.deepEqual(d.song_ids,base.song_ids);d.song_ids.splice(2,1);assert(draftChanged(d,base));assert.equal(base.song_ids.length,4);});
+test('new set and template default to current band without carrying old gig details',()=>{assert.equal(setDraft({},'Band B').band,'Band B');const d=fromTemplate(base,'Band B');assert.equal(d.band,'Band B');assert.equal(d.venue,'');assert.equal(d.gig_date,'');assert.equal(d.show_notes,'Notes');assert.deepEqual(d.song_ids,base.song_ids);});
+test('missing records and repeated songs survive display and reorder',()=>{const rows=orderedRows(base.song_ids,[{id:'x',name:'X'},{id:'y',name:'Y'}]);assert.equal(rows[1].missing,true);assert.equal(rows[2].name,'X');assert.deepEqual(reorder(base.song_ids,1,3),['x','x','y','missing']);assert.strictEqual(reorder(base.song_ids,-1,2),base.song_ids);});
+test('dirty and revision checks include all metadata',()=>{assert(!draftChanged(setDraft(base),base));assert(draftChanged({...base,venue:'New'},base));assert(sameSavedVersion(base,{...base}));assert(!sameSavedVersion(base,{...base,updated_at:'later'}));assert(!sameSavedVersion(base,{...base,song_ids:['x']}));});
+test('blank names and oversized fields are rejected; empty saved drafts are allowed',()=>{assert(validateDraft(setDraft()));assert.equal(validateDraft(setDraft({name:'Empty set'})),'');assert(validateDraft(setDraft({name:'A',band:'a'.repeat(101)})));});

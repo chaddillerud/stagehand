@@ -1,359 +1,66 @@
-import { useState, useEffect } from "react";
-import {useBandFocus} from "../components/BandFocus";
-import {rememberWork} from "../home.mjs";
-import { useParams, useNavigate } from "react-router-dom";
-import axios from "axios";
-import { ArrowLeft, Save, Trash2, Play, Plus, GripVertical, X, Printer, Music } from "lucide-react";
-import { toast } from "sonner";
-
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
-export default function SetListEditor() {
-  const focus=useBandFocus();
-  const { id } = useParams();
-  const navigate = useNavigate();
-  const [setlist, setSetlist] = useState(null);
-  const [songs, setSongs] = useState([]);
-  const [allSongs, setAllSongs] = useState([]);
-  const [name, setName] = useState("");
-  const [bandName,setBandName]=useState("");
-  const [showAddSongModal, setShowAddSongModal] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [busy,setBusy]=useState(false);
-  const dirty=!!setlist&&(name!==setlist.name||bandName!==(setlist.band||"")||JSON.stringify(songs.map(s=>s.id))!==JSON.stringify(setlist.song_ids||[]));
-  useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
-
-  useEffect(() => {
-    setLoading(true);setSetlist(null);
-    const controller = new AbortController();
-  const loadData = async () => {
-    const signal = controller.signal;
-    try {
-      const [setlistRes, allSongsRes] = await Promise.all([
-        axios.get(`${API}/setlists/${id}`, { signal }),
-        axios.get(`${API}/songs`, { signal })
-      ]);
-      
-      if (signal.aborted) return;
-      setSetlist(setlistRes.data);
-      rememberWork("setlist",setlistRes.data.id);
-      setName(setlistRes.data.name);
-      setBandName(setlistRes.data.band||"");
-      setAllSongs(allSongsRes.data);
-
-      // Load songs in order
-      const orderedSongs = [];
-      for (const songId of setlistRes.data.song_ids) {
-        const song = allSongsRes.data.find(s => s.id === songId);
-        if (song) orderedSongs.push(song);
-      }
-      setSongs(orderedSongs);
-      setLoading(false);
-    } catch (error) {
-      if (signal.aborted || axios.isCancel(error)) return;
-      console.error("Error loading data:", error);
-      toast.error("Failed to load set list");
-      setLoading(false);
-    }
-  };
-    loadData();
-    return () => controller.abort();
-  }, [id]);
-
-  const calculateTotalTime = (songsList) => {
-    let totalSeconds = 0;
-    songsList.forEach(song => {
-      if (song.duration) {
-        const parts = song.duration.split(':');
-        if (parts.length === 2) {
-          totalSeconds += parseInt(parts[0]) * 60 + parseInt(parts[1]);
-        }
-      }
-    });
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins}:${String(secs).padStart(2, '0')}`;
-  };
-
-
-
-  const saveSetList = async () => {
-    try {
-      const {data}=await axios.put(`${API}/setlists/${id}`, {
-        name,
-        band: bandName,
-        song_ids: songs.map(s => s.id)
-      });
-      setSetlist(data);
-      toast.success("Set list saved!");
-      return true;
-    } catch (error) {
-      console.error("Error saving set list:", error);
-      toast.error("Failed to save set list");
-      return false;
-    }
-  };
-
-  const addSongToSetList = (song) => {
-    if (!songs.find(s => s.id === song.id)) {
-      setSongs([...songs, song]);
-    }
-    setShowAddSongModal(false);
-  };
-
-  const removeSongFromSetList = (songId) => {
-    setSongs(songs.filter(s => s.id !== songId));
-  };
-
-  const openSongEditor = (songId) => {
-    if(!dirty||window.confirm('Discard unsaved setlist changes?'))navigate(`/song/${songId}`);
-  };
-  const duplicateSetlist=async()=>{
-    if(!setlist||busy)return;
-    if(dirty&&!window.confirm('Duplicate the last saved setlist, discarding unsaved changes?'))return;
-    setBusy(true);
-    try{const {data}=await axios.post(`${API}/setlists`,{name:setlist.name+' (Copy)',song_ids:setlist.song_ids||[],band:setlist.band||'',venue:setlist.venue||'',gig_date:setlist.gig_date||'',show_notes:setlist.show_notes||''});
-      try{localStorage.setItem('stagehand.last-setlist',data.id);}catch{}toast.success('Setlist duplicated');navigate(`/setlist/${data.id}`);
-    }catch(e){toast.error('Failed to duplicate setlist');}finally{setBusy(false);}
-  };
-  const deleteSetlist=async()=>{
-    if(!setlist||busy||!window.confirm(`Delete "${setlist.name}"? Songs will remain in the library.`))return;
-    setBusy(true);
-    try{await axios.delete(`${API}/setlists/${id}`);try{if(localStorage.getItem('stagehand.last-setlist')===id)localStorage.removeItem('stagehand.last-setlist');}catch{}toast.success('Setlist deleted');navigate('/');}
-    catch(e){toast.error('Failed to delete setlist');}finally{setBusy(false);}
-  };
-
-  const moveSong = (index, direction) => {
-    const newSongs = [...songs];
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    
-    if (targetIndex < 0 || targetIndex >= newSongs.length) return;
-    
-    [newSongs[index], newSongs[targetIndex]] = [newSongs[targetIndex], newSongs[index]];
-    setSongs(newSongs);
-  };
-
-  const handleDragStart = (e, index) => {
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/html', index);
-  };
-
-  const handleDragOver = (e, index) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-  };
-
-  const handleDrop = (e, dropIndex) => {
-    e.preventDefault();
-    const dragIndex = parseInt(e.dataTransfer.getData('text/html'));
-    
-    if (dragIndex === dropIndex) return;
-    
-    const newSongs = [...songs];
-    const draggedSong = newSongs[dragIndex];
-    newSongs.splice(dragIndex, 1);
-    newSongs.splice(dropIndex, 0, draggedSong);
-    setSongs(newSongs);
-  };
-
-  const openTeleprompter = async () => {
-    const popup = window.open('', '_blank', 'width=1200,height=800');
-    if (!popup) { toast.error('Allow pop-ups to open the teleprompter'); return; }
-    if (await saveSetList()) popup.location.href = `/prompter/${id}`;
-    else popup.close();
-  };
-
-  const openPrintView = () => {
-    const url = `/setlist/${id}/print`;
-    window.open(url, '_blank');
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-zinc-400 font-mono">LOADING...</div>
-      </div>
-    );
-  }
-
-  const availableSongs = allSongs.filter(focus.song).filter(s => !songs.find(song => song.id === s.id));
-
-  return (
-    <div className="min-h-screen p-4 md:p-8 lg:p-12">
-      <div className="max-w-5xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <button
-            data-testid="back-to-dashboard"
-            onClick={() => {if(!dirty||window.confirm('Discard unsaved setlist changes?'))navigate('/');}}
-            className="text-zinc-400 hover:text-white transition-colors mb-4 flex items-center gap-2 text-sm"
-          >
-            <ArrowLeft size={18} strokeWidth={1.5} />
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 bg-gradient-to-br from-amber-500 to-violet-600 rounded flex items-center justify-center">
-                <Music size={14} className="text-white" strokeWidth={2.5} />
-              </div>
-              <span className="font-oswald uppercase tracking-wider">StageHand</span>
-            </div>
-          </button>
-
-          <div className="flex items-start justify-between gap-4 mb-6">
-            <input
-              data-testid="setlist-name-edit"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="flex-1 bg-transparent border-b-2 border-zinc-800 focus:border-yellow-400 outline-none text-4xl md:text-6xl font-oswald font-bold tracking-tighter uppercase text-white px-0 py-2 transition-colors"
-            />
-          </div>
-
-          <label className="block mb-4 text-sm text-zinc-400">Setlist band<select aria-label="Setlist band" value={bandName} onChange={e=>setBandName(e.target.value)} className="block mt-1 bg-zinc-900 border border-zinc-700 rounded p-2 text-white max-w-full"><option value="">Unassigned</option>{bandName&&!focus.bands.some(b=>b.name===bandName)&&<option value={bandName}>{bandName}</option>}{focus.bands.filter(b=>b.name.length<=100).map(b=><option key={b.id} value={b.name}>{b.name}</option>)}</select></label>
-          <div className="flex flex-wrap gap-3">
-            <button
-              data-testid="save-setlist-btn"
-              onClick={saveSetList}
-              title="Save Changes"
-              className="rounded-none bg-zinc-800 text-zinc-400 hover:text-yellow-400 hover:bg-zinc-700 border border-zinc-700 p-2 transition-colors"
-            >
-              <Save size={18} strokeWidth={2} />
-            </button>
-            <button
-              data-testid="print-setlist-btn"
-              onClick={openPrintView}
-              title="Print View"
-              className="rounded-none bg-zinc-800 text-zinc-400 hover:text-blue-400 hover:bg-zinc-700 border border-zinc-700 p-2 transition-colors"
-            >
-              <Printer size={18} strokeWidth={1.5} />
-            </button>
-            <button
-              data-testid="open-teleprompter-btn"
-              onClick={openTeleprompter}
-              className="rounded-none font-oswald uppercase tracking-wider font-bold bg-green-600 text-white hover:bg-green-700 transition-all active:scale-95 border-2 border-transparent px-6 py-3 flex items-center gap-2"
-            >
-              <Play size={20} strokeWidth={2.5} />
-              Open Teleprompter
-            </button>
-            <button type="button" disabled={busy||!setlist} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm" onClick={duplicateSetlist} data-testid={`duplicate-setlist-${id}`}>Duplicate</button>
-            <button type="button" disabled={busy||!setlist} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm text-red-400" onClick={deleteSetlist} data-testid={`delete-setlist-${id}`}>Delete</button>
-            {dirty&&<span className="text-xs text-amber-400 self-center">Unsaved changes</span>}
-            <a href={`/charts?setlist=${encodeURIComponent(id)}`} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-zinc-700 px-3 py-2 text-sm self-center" title="Print key reference for the last saved setlist">Key sheet ↗</a>
-          </div>
-        </div>
-
-        {/* Songs List */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-2xl font-oswald font-bold uppercase text-white">
-              Songs [{songs.length}] / {calculateTotalTime(songs)}
-            </h2>
-            <button
-              data-testid="add-song-to-setlist-btn"
-              onClick={() => setShowAddSongModal(true)}
-              className="rounded-none font-oswald uppercase tracking-wider font-bold bg-zinc-800 text-white hover:bg-zinc-700 border-2 border-zinc-700 px-6 py-3 flex items-center gap-2"
-            >
-              <Plus size={20} strokeWidth={1.5} />
-              Add Song
-            </button>
-          </div>
-
-          {songs.length === 0 ? (
-            <div className="bg-zinc-900 border border-zinc-800 rounded-none p-12 text-center">
-              <p className="text-zinc-500 text-lg">No songs in this set list. Add some!</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {songs.map((song, index) => (
-                <div
-                  key={song.id}
-                  data-testid={`setlist-song-${song.id}`}
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, index)}
-                  onDragOver={(e) => handleDragOver(e, index)}
-                  onDrop={(e) => handleDrop(e, index)}
-                  onDoubleClick={() => openSongEditor(song.id)}
-                  className="bg-zinc-900 border border-zinc-800 rounded-none p-4 flex items-center gap-4 group hover:border-zinc-700 transition-colors cursor-move"
-                  title="Double-click to edit song"
-                >
-                  <div className="flex items-center text-zinc-600 group-hover:text-zinc-400 transition-colors">
-                    <GripVertical size={20} strokeWidth={1.5} />
-                  </div>
-
-                  <div className="font-mono text-sm text-zinc-500 w-8">
-                    {String(index + 1).padStart(2, '0')}
-                  </div>
-
-                  <div className="flex-1">
-                    <div className="font-bold text-white">{song.name}</div>
-                    {song.artist && (
-                      <div className="text-sm text-zinc-400">{song.artist}</div>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2 text-xs font-mono text-zinc-500">
-                    {song.key && <span className="bg-zinc-800 px-2 py-1 border border-zinc-700">KEY: {song.key}</span>}
-                    {song.tempo && <span className="bg-zinc-800 px-2 py-1 border border-zinc-700">BPM: {song.tempo}</span>}
-                    {song.duration && <span className="bg-zinc-800 px-2 py-1 border border-zinc-700">DUR: {song.duration}</span>}
-                    {song.audio_file && (
-                      <span className="bg-green-900 text-green-300 px-2 py-1 border border-green-700 flex items-center gap-1" title="Has practice track">
-                        <Music size={12} strokeWidth={1.5} />
-                        AUDIO
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    data-testid={`remove-song-${song.id}`}
-                    onClick={() => removeSongFromSetList(song.id)}
-                    className="text-zinc-600 hover:text-red-500 transition-colors"
-                  >
-                    <X size={20} strokeWidth={1.5} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Add Song Modal */}
-      {showAddSongModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-zinc-900 border-2 border-yellow-400 rounded-none p-8 max-w-2xl w-full max-h-[80vh] overflow-y-auto">
-            <h3 className="text-2xl font-oswald font-bold uppercase mb-6 text-yellow-400">
-              Add Song to Set List
-            </h3>
-
-            {availableSongs.length === 0 ? (
-              <p className="text-zinc-500 mb-6">No more songs available. Create more songs first!</p>
-            ) : (
-              <div className="space-y-3 mb-6">
-                {availableSongs.map((song) => (
-                  <div
-                    key={song.id}
-                    data-testid={`available-song-${song.id}`}
-                    onClick={() => addSongToSetList(song)}
-                    className="bg-zinc-950 border border-zinc-800 rounded-none p-4 cursor-pointer hover:border-yellow-400 transition-colors"
-                  >
-                    <div className="font-bold text-white">{song.name}</div>
-                    {song.artist && (
-                      <div className="text-sm text-zinc-400">{song.artist}</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <button
-              data-testid="close-add-song-modal"
-              onClick={() => setShowAddSongModal(false)}
-              className="w-full rounded-none font-oswald uppercase tracking-wider font-bold bg-zinc-800 text-white hover:bg-zinc-700 border-2 border-zinc-700 px-6 py-3"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {useParams,useNavigate} from 'react-router-dom';
+import axios from 'axios';
+import {toast} from 'sonner';
+import {useBandFocus} from '../components/BandFocus';
+import {rememberWork} from '../home.mjs';
+import {makeScope,sortSongs} from '../bandScope.mjs';
+import {filterSongs,summarize,formatDuration} from '../repertoire.mjs';
+import {setDraft,draftChanged,fromTemplate,reorder,orderedRows,sameSavedVersion,validateDraft} from '../setlistWorkspace.mjs';
+import {prepareOfflineSet} from '../offlineScores.mjs';
+import buildInfo from '../buildInfo.json';
+const API=`${process.env.REACT_APP_BACKEND_URL||''}/api`;
+const btn='rounded border border-zinc-700 px-3 py-2 text-sm hover:border-amber-400 disabled:opacity-40';
+const input='w-full bg-zinc-950 border border-zinc-700 rounded p-2 text-white';
+const panel='rounded-lg border border-zinc-800 bg-zinc-950 p-3 space-y-3';
+const path=id=>'/setlist/'+encodeURIComponent(id);
+const message=e=>typeof e.response?.data?.detail==='string'?e.response.data.detail:e.message||'Request failed';
+export default function SetListEditor(){const {id}=useParams();return <Editor key={id} id={id}/>;}
+function Editor({id}){
+  const focus=useBandFocus(),navigate=useNavigate(),isNew=id==='new';
+  const [data,setData]=useState({songs:[],lists:[],bands:[],gigs:[],venues:[],rehearsals:[]});
+  const [saved,setSaved]=useState(null),[draft,changeDraft]=useState(()=>setDraft({},focus.name)),[baseline,setBaseline]=useState(()=>setDraft({},focus.name));
+  const [query,setQuery]=useState(''),[template,setTemplate]=useState(''),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[progress,setProgress]=useState('');
+  const lock=useRef(false),drag=useRef(null);
+  const dirty=draftChanged(draft,baseline);
+  useEffect(()=>{if(!dirty&&!busy)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty,busy]);
+  useEffect(()=>{
+    const controller=new AbortController();const get=p=>axios.get(API+p,{signal:controller.signal}).then(r=>r.data);
+    Promise.all([get('/songs'),get('/setlists'),get('/gig-management'),get('/rehearsals'),isNew?Promise.resolve(null):get('/setlists/'+encodeURIComponent(id))]).then(([songs,lists,w,rehearsals,record])=>{
+      if(controller.signal.aborted)return;
+      setData({songs,lists,bands:w.bands||[],gigs:w.gigs||[],venues:w.venues||[],rehearsals});
+      const initial=setDraft(record||{},focus.name);setSaved(record);changeDraft(initial);setBaseline(initial);if(record)rememberWork('setlist',record.id);
+    }).catch(e=>{if(!controller.signal.aborted)setError(message(e));}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    return()=>controller.abort();
+    // The editor is keyed by ID; switching global band focus reloads the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[id,isNew]);
+  const scope=useMemo(()=>makeScope({bandId:focus.id,bands:data.bands,setlists:data.lists,gigs:data.gigs,rehearsals:data.rehearsals}),[focus.id,data]);
+  const visible=sortSongs(filterSongs(data.songs.filter(scope.song),query,'',''));
+  const rows=orderedRows(draft.song_ids,data.songs),stats=summarize(rows),missing=rows.filter(s=>s.missing).length;
+  const field=(key,value)=>changeDraft(old=>({...old,[key]:value}));
+  const add=id=>changeDraft(old=>({...old,song_ids:[...old.song_ids,id]}));
+  const move=(from,to)=>changeDraft(old=>({...old,song_ids:reorder(old.song_ids,from,to)}));
+  const remove=i=>changeDraft(old=>({...old,song_ids:old.song_ids.filter((_,j)=>i!==j)}));
+  const leave=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved setlist changes?')))navigate('/setlists');};
+  const run=async fn=>{if(lock.current)return;lock.current=true;setBusy(true);try{await fn();}catch(e){toast.error(message(e));}finally{lock.current=false;setBusy(false);setProgress('');}};
+  const assertCurrent=async()=>{const {data:current}=await axios.get(API+'/setlists/'+encodeURIComponent(id));if(!sameSavedVersion(saved,current))throw new Error('Setlist changed elsewhere. Reload before saving.');return current;};
+  const save=()=>run(async()=>{const problem=validateDraft(draft);if(problem)throw new Error(problem);if(!isNew)await assertCurrent();const payload={...draft,name:draft.name.trim()};const {data:record}=isNew?await axios.post(API+'/setlists',payload):await axios.put(API+'/setlists/'+encodeURIComponent(id),payload);setSaved(record);const next=setDraft(record);changeDraft(next);setBaseline(next);rememberWork('setlist',record.id);toast.success('Setlist saved');if(isNew)navigate(path(record.id),{replace:true});});
+  const chooseTemplate=val=>{if(val===template)return;if(dirty&&!window.confirm('Replace the current draft with this template?'))return;const record=data.lists.find(s=>s.id===val);setTemplate(val);changeDraft(record?fromTemplate(record,focus.name):setDraft({},focus.name));};
+  const duplicate=()=>run(async()=>{if(dirty)throw new Error('Save changes before duplicating.');await assertCurrent();const {data:record}=await axios.post(API+'/setlists',{...setDraft(saved),name:saved.name+' (Copy)'});rememberWork('setlist',record.id);toast.success('Setlist duplicated');navigate(path(record.id));});
+  const deleteList=()=>{if(!window.confirm(`Delete "${saved?.name}"? Songs stay in the library. Linked gigs or member sharing may need updating.`))return;run(async()=>{await assertCurrent();await axios.delete(API+'/setlists/'+encodeURIComponent(id));toast.success('Setlist deleted');navigate('/setlists');});};
+  const prepare=()=>{if(!window.confirm('Save this setlist and its text/PDF pages on this device? Anyone using this browser profile can read the copy. Audio is not included.'))return;run(async()=>{if(dirty)throw new Error('Save before preparing offline.');const cache=await window.caches?.open('stagehand-shell-v'+buildInfo.version);if(!navigator.serviceWorker?.controller||!cache||!(await cache.match('/index.html')))throw new Error('Offline app not ready. Reload while connected and try again.');const {data:perf}=await axios.get(API+'/setlists/'+encodeURIComponent(id)+'/performance');if(!sameSavedVersion(saved,perf.setlist))throw new Error('Setlist changed elsewhere. Reload first.');if(perf.missing_song_ids?.length)throw new Error('Repair missing song references before preparing offline.');const snapshot={...perf.setlist,band_ids:[...new Set(data.gigs.filter(g=>(g.sets||[]).some(s=>s.setlist_id===id)).map(g=>g.band_id).filter(Boolean))]};try{await prepareOfflineSet(snapshot,perf.songs,{api:API,onProgress:(n,total)=>setProgress(`Saving PDF pages ${n}/${total}`)});}catch(e){if(!window.confirm(`${message(e)}\nSave text-only instead?`))throw e;await prepareOfflineSet(snapshot,perf.songs,{api:API,withScores:false});}toast.success('Offline set saved. Test it with Wi-Fi off.');});};
+  if(loading)return <main className="p-6" role="status">Loading setlist…</main>;
+  if(error)return <main className="p-6 space-y-3"><a href="/setlists" className="text-amber-300">← Setlists</a><p role="alert">{error}</p><button className={btn} onClick={()=>window.location.reload()}>Retry</button></main>;
+  const ready=!!saved&&!dirty&&!busy, playable=ready&&rows.length>0&&!missing;
+  const templates=data.lists.filter(focus.list);
+  const bandNames=[...new Set([draft.band,...data.bands.filter(b=>b.name.length<=100).map(b=>b.name)].filter(Boolean))].sort();
+  return <main className="max-w-7xl mx-auto p-4 md:p-6 space-y-4 text-zinc-100">
+    <header className="flex flex-wrap items-center justify-between gap-2"><div><button onClick={leave} disabled={busy} className="text-sm text-amber-300">← Setlists</button><h1 className="text-2xl font-oswald font-bold">{isNew?'Create setlist':'Edit setlist'}</h1></div><div className="flex flex-wrap gap-2 items-center"><button data-testid="save-setlist-btn" className={btn+' bg-amber-900 text-amber-100'} disabled={busy||(!dirty&&!isNew)||!draft.name.trim()} onClick={save}>{busy?'Working…':'Save'}</button>{saved&&<><button className={btn} disabled={!ready} onClick={duplicate}>Duplicate</button><button className={btn} disabled={busy||dirty} onClick={deleteList}>Delete</button></>}{dirty&&<span className="text-xs text-amber-300">Unsaved changes</span>}</div></header>
+    <fieldset disabled={busy} className={panel}><div className="grid md:grid-cols-2 lg:grid-cols-4 gap-3"><label className="text-sm">Setlist name<input data-testid="setlist-name-edit" aria-label="Setlist name" className={input} value={draft.name} onChange={e=>field('name',e.target.value)}/></label><label className="text-sm">Band<select className={input} aria-label="Setlist band" value={draft.band} onChange={e=>field('band',e.target.value)}><option value="">Unassigned</option>{bandNames.map(b=><option key={b}>{b}</option>)}</select></label><label className="text-sm">Venue<input list="stagehand-venues" className={input} maxLength={200} value={draft.venue} onChange={e=>field('venue',e.target.value)}/><datalist id="stagehand-venues">{data.venues.map(v=><option key={v.id} value={v.name}/>)}</datalist></label><label className="text-sm">Performance date<input type="date" className={input} value={draft.gig_date} onChange={e=>field('gig_date',e.target.value)}/></label></div><label className="block text-sm">Show notes<textarea className={input} rows={2} maxLength={4000} value={draft.show_notes} onChange={e=>field('show_notes',e.target.value)}/></label>{isNew&&<label className="block text-sm">Use a saved setlist as a template<select className={input} value={template} onChange={e=>chooseTemplate(e.target.value)}><option value="">Start empty</option>{templates.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}</fieldset>
+    <div className="flex flex-wrap items-center gap-2"><button data-testid="open-teleprompter-btn" disabled={!playable} className={btn+' bg-emerald-800 text-white'} onClick={()=>window.open('/prompter/'+encodeURIComponent(id),'_blank','noopener,noreferrer')}>Perform</button><button data-testid="print-setlist-btn" disabled={!ready} className={btn} onClick={()=>window.open(path(id)+'/print','_blank','noopener,noreferrer')}>Print</button><button disabled={!ready} className={btn} onClick={()=>window.open('/charts?setlist='+encodeURIComponent(id),'_blank','noopener,noreferrer')}>Key sheet</button><button disabled={!playable} className={btn} onClick={prepare}>Prepare offline</button><span className="text-xs text-zinc-400">{progress||(!ready?'Save to enable performance and printing.':missing?'Repair missing songs before performing.':'Actions use the saved order.')}</span></div>
+    <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-4 items-start"><section className={panel}><div className="flex justify-between items-center"><h2 className="font-semibold">Repertoire</h2><span className="text-xs text-zinc-400">{visible.length} songs</span></div><p className="text-xs text-zinc-400">{focus.name||'All bands'} · Choose All bands in navigation to access unassigned songs.</p><input aria-label="Search repertoire" className={input} placeholder="Search titles, artists, keys, tags…" value={query} onChange={e=>setQuery(e.target.value)}/><div className="divide-y divide-zinc-800 max-h-[60vh] overflow-auto">{visible.map(s=><div key={s.id} className="flex items-center gap-2 py-2"><div className="min-w-0 flex-1"><p className="font-medium truncate">{s.name}</p><p className="text-xs text-zinc-400 truncate">{[s.artist,s.key,s.duration].filter(Boolean).join(' · ')}</p></div><button data-testid={'available-song-'+s.id} className={btn} disabled={busy} aria-label={'Add '+s.name} onClick={()=>add(s.id)}>+ Add</button></div>)}{!visible.length&&<p className="text-sm text-zinc-400 py-3">No matching songs in this repertoire.</p>}</div></section>
+    <section className={panel}><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Running order · {rows.length} songs</h2><span className="text-amber-300 font-mono">{formatDuration(stats.total)}{stats.unknown?' + unknown':''}</span></div><div className="text-xs text-zinc-400 flex flex-wrap gap-x-4"><span>Unknown durations: {stats.unknown}</span><span>Avg BPM: {stats.averageBpm??'—'}</span><span>Key changes: {stats.keyChanges}</span></div>{missing>0&&<p role="alert" className="text-amber-300 text-sm">{missing} missing song reference(s). These are preserved until you explicitly remove them.</p>}
+    <ol className="divide-y divide-zinc-800">{rows.map((s,i)=><li key={`${s.id}-${i}`} draggable={!busy} onDragStart={e=>{drag.current=i;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(i));}} onDragEnd={()=>drag.current=null} onDragOver={e=>{if(drag.current!==null)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(!busy&&drag.current!==null)move(drag.current,i);drag.current=null;}} className="flex items-center gap-2 py-2" data-testid={'setlist-song-'+s.id}><span className="text-zinc-500 font-mono text-xs">{i+1}.</span><div className="flex-1 min-w-0"><p className={s.missing?'text-amber-300 break-words':'truncate font-medium'}>{s.name}{s.missing?' — '+s.id:''}</p><p className="text-xs text-zinc-400 truncate">{[s.artist,s.key,s.tempo&&s.tempo+' BPM',s.duration].filter(Boolean).join(' · ')}</p></div><button className={btn} aria-label={'Move '+s.name+' up'} disabled={busy||i===0} onClick={()=>move(i,i-1)}>↑</button><button className={btn} aria-label={'Move '+s.name+' down'} disabled={busy||i===rows.length-1} onClick={()=>move(i,i+1)}>↓</button><button className={btn+' text-red-300'} aria-label={'Remove '+s.name} disabled={busy} onClick={()=>remove(i)}>×</button></li>)}</ol>{!rows.length&&<p className="text-sm text-zinc-400 py-6 text-center">Add songs from the repertoire to begin.</p>}</section></div>
+  </main>;
 }

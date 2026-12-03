@@ -24,7 +24,7 @@ export function BandSelector(){
 }
 export function BandGate({children}){
   const f=useBandFocus();const {pathname}=useLocation();
-  if(pathname.startsWith('/offline')||pathname==='/backup'||/^\/(song|setlist|prompter)\//.test(pathname)&&pathname!='/song/new')return children;
+  if(pathname.startsWith('/offline')||pathname==='/backup'||/^\/(song|setlist|prompter)\//.test(pathname)&&pathname!='/song/new'&&pathname!='/setlist/new')return children;
   if(f.id&&!f.ready)return <main className="max-w-4xl mx-auto p-6 text-zinc-300" role="status">{!f.loaded?'Loading band focus…':<>Selected band could not be loaded. Choose All bands, or <button className="text-amber-300 underline" onClick={f.retry}>retry</button>.</>}</main>;
   return children;
 }

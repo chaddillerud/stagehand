@@ -5,6 +5,7 @@ import {BandFocusProvider,BandGate} from "./components/BandFocus";
 import Dashboard from "./pages/Dashboard";
 import Home from "./pages/Home";
 import SetListEditor from "./pages/SetListEditor";
+import Setlists from "./pages/Setlists";
 import SongEditor from "./pages/SongEditor";
 import Teleprompter from "./pages/Teleprompter";
 import PrintSetlist from "./pages/PrintSetlist";
@@ -39,6 +40,7 @@ function App() {
           <Route path="/backup" element={<Backups />} />
           <Route path="/offline" element={<OfflinePlayer />} />
           <Route path="/offline/:id" element={<OfflinePlayer />} />
+          <Route path="/setlists" element={<Setlists />} />
           <Route path="/setlist/:id" element={<SetListEditor />} />
           <Route path="/setlist/:id/print" element={<PrintSetlist />} />
           <Route path="/song/:id" element={<SongEditor />} />

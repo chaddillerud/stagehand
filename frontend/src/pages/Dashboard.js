@@ -16,14 +16,10 @@ export default function Dashboard() {
   const [sort,setSort]=useState({key:"name",dir:1});
   const sortBy=key=>setSort(old=>({key,dir:old.key===key?-old.dir:1}));
   const [songs, setSongs] = useState([]);
-  const [showNewSetListModal, setShowNewSetListModal] = useState(()=>new URLSearchParams(window.location.search).get("newSetlist")==="1");
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
-  const [newSetListName, setNewSetListName] = useState("");
-  const [selectedSongIds, setSelectedSongIds] = useState([]);
-  const [creatingSetlist,setCreatingSetlist]=useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -56,7 +52,7 @@ export default function Dashboard() {
   }, []);
   useEffect(()=>{if(!loading&&window.location.hash==='#songs')document.getElementById('songs')?.scrollIntoView();},[loading]);
 
-  useEffect(()=>{if(new URLSearchParams(window.location.search).get("newSetlist")==="1"){setShowNewSetListModal(true);navigate("/songs",{replace:true});}},[navigate]);
+  useEffect(()=>{if(new URLSearchParams(window.location.search).get("newSetlist")==="1")navigate("/setlist/new",{replace:true});},[navigate]);
 
   const loadData = async () => {
     try {
@@ -68,48 +64,6 @@ export default function Dashboard() {
       toast.error("Failed to load data");
       setLoading(false);
     }
-  };
-
-  const createSetList = async () => {
-    if(creatingSetlist)return;
-    if (!newSetListName.trim()) {
-      toast.error("Please enter a set list name");
-      return;
-    }
-
-    setCreatingSetlist(true);
-    try {
-      const response = await axios.post(`${API}/setlists`, {
-        name: newSetListName.trim(),
-        band: focus.name,
-        song_ids: selectedSongIds.filter(id=>scopedSongs.some(s=>s.id===id))
-      });
-      try{localStorage.setItem('stagehand.last-setlist',response.data.id);}catch{}
-      setNewSetListName("");
-      setSelectedSongIds([]);
-      setShowNewSetListModal(false);
-      toast.success(`Set list created with ${selectedSongIds.length} songs!`);
-      navigate(`/setlist/${response.data.id}`);
-    } catch (error) {
-      console.error("Error creating set list:", error);
-      toast.error("Failed to create set list");
-    } finally {setCreatingSetlist(false);}
-  };
-
-  const toggleSongSelection = (songId) => {
-    setSelectedSongIds(prev => 
-      prev.includes(songId) 
-        ? prev.filter(id => id !== songId)
-        : [...prev, songId]
-    );
-  };
-
-  const selectAllSongs = () => {
-    setSelectedSongIds(scopedSongs.map(s => s.id));
-  };
-
-  const deselectAllSongs = () => {
-    setSelectedSongIds([]);
   };
 
   const deleteSong = async (id, name) => {
@@ -227,7 +181,7 @@ export default function Dashboard() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
           <BuildVersion />
           <div className="flex items-center gap-2">
-            <a className="text-sm text-amber-300 rounded border border-zinc-700 px-3 py-2" href="/repertoire">Repertoire &amp; setlist planner</a>
+            <a className="text-sm text-amber-300 rounded border border-zinc-700 px-3 py-2" href="/repertoire">Repertoire</a>
             <button data-testid="shortcuts-btn" onClick={()=>setShowShortcutsModal(true)} title="Keyboard shortcuts (?)" className="text-zinc-400 hover:text-amber-400 p-2"><HelpCircle size={20}/></button>
             <button disabled={!!focus.id} data-testid="clear-all-data-btn" onClick={clearAllData} title="Clear all data" className="text-zinc-500 hover:text-red-500 p-2"><Trash2 size={20}/></button>
           </div>
@@ -310,104 +264,6 @@ export default function Dashboard() {
           )}
         </div>
       </div>
-
-      {/* New Set List Modal */}
-      {showNewSetListModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 max-w-lg w-full max-h-[80vh] flex flex-col">
-            <h3 className="text-2xl font-oswald font-bold uppercase mb-4 text-amber-400">
-              Create Set List
-            </h3>
-            {focus.name&&<p className="text-sm text-amber-300 mb-2">Band: {focus.name}</p>}
-            <input
-              data-testid="setlist-name-input"
-              type="text"
-              placeholder="Set List Name"
-              value={newSetListName}
-              onChange={(e) => setNewSetListName(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && createSetList()}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none mb-4"
-              autoFocus
-            />
-            
-            {/* Song Selection */}
-            <div className="mb-4">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm text-zinc-400">
-                  Select songs ({selectedSongIds.length} selected)
-                </span>
-                <div className="flex gap-2">
-                  <button
-                    onClick={selectAllSongs}
-                    className="text-xs text-amber-400 hover:text-amber-300"
-                  >
-                    Select All
-                  </button>
-                  <span className="text-zinc-600">|</span>
-                  <button
-                    onClick={deselectAllSongs}
-                    className="text-xs text-zinc-400 hover:text-white"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-              
-              <div className="border border-zinc-800 rounded-lg max-h-60 overflow-y-auto bg-zinc-950/50">
-                {scopedSongs.length === 0 ? (
-                  <p className="text-zinc-500 text-sm p-4 text-center">No songs yet</p>
-                ) : (
-                  scopedSongs.map((song) => (
-                    <label
-                      key={song.id}
-                      className="flex items-center gap-3 px-4 py-3 hover:bg-zinc-800/50 cursor-pointer border-b border-zinc-800/50 last:border-0"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedSongIds.includes(song.id)}
-                        onChange={() => toggleSongSelection(song.id)}
-                        className="w-4 h-4 rounded border-zinc-600 bg-zinc-800 text-amber-500 focus:ring-amber-500 focus:ring-offset-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-white text-sm truncate">{song.name}</div>
-                        {song.artist && (
-                          <div className="text-zinc-500 text-xs truncate">{song.artist}</div>
-                        )}
-                      </div>
-                      {song.duration && (
-                        <span className="text-zinc-600 text-xs font-mono">{song.duration}</span>
-                      )}
-                    </label>
-                  ))
-                )}
-              </div>
-            </div>
-            
-            <div className="flex gap-3 mt-auto">
-              <button
-                data-testid="create-setlist-confirm"
-                onClick={createSetList}
-                disabled={creatingSetlist}
-                className="flex-1 btn-primary rounded-lg py-3 font-oswald uppercase tracking-wider"
-              >
-                Create {selectedSongIds.length > 0 && `(${selectedSongIds.length} songs)`}
-              </button>
-              <button
-                data-testid="create-setlist-cancel"
-                disabled={creatingSetlist}
-                onClick={() => {
-                  setShowNewSetListModal(false);
-                  setNewSetListName("");
-                  setSelectedSongIds([]);
-                }}
-                className="flex-1 btn-secondary rounded-lg py-3 font-oswald uppercase tracking-wider"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* New Song from Audio Modal */}
       {showAudioSongModal && (
