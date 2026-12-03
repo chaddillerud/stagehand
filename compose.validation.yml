@@ -16,6 +16,7 @@ services:
       STAGEHAND_USERNAME: validation
       STAGEHAND_PASSWORD: local-validation-only
       STAGEHAND_ALLOW_CLEAR_ALL: 'false'
+      STAGEHAND_MEMBER_PORTAL_ENABLED: '1'
       CORS_ORIGINS: http://127.0.0.1:18080
       OPENAI_API_KEY: ''
     depends_on: [mongodb]

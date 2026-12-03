@@ -837,6 +837,8 @@ def validate_backup_records(library):
 
 
 app.include_router(build_backup_router(db, AUDIO_STORAGE_DIR, build_version, validate_backup_records))
+from member_routes import build_member_router, install_account_boundary
+app.include_router(build_member_router(db, AUDIO_STORAGE_DIR))
 _backup_write_lock = asyncio.Lock()
 
 @app.middleware('http')
@@ -847,6 +849,8 @@ async def backup_consistency(request, call_next):
             return await call_next(request)
     return await call_next(request)
 
+
+install_account_boundary(app)
 
 app.add_middleware(
     CORSMiddleware,

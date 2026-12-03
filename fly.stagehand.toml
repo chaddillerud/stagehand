@@ -6,6 +6,7 @@ primary_region = "ord"
 
 [env]
   CORS_ORIGINS = "https://stagehand-dillerud.fly.dev"
+  STAGEHAND_MEMBER_PORTAL_ENABLED = "1"
 
 [[mounts]]
   source = "stagehand_audio"
