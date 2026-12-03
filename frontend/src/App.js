@@ -12,6 +12,7 @@ import PrintSetlist from "./pages/PrintSetlist";
 import OfflinePlayer from "./pages/OfflinePlayer";
 import Repertoire from "./pages/Repertoire";
 import Gigs from "./pages/Gigs";
+import GigPreparation from "./pages/GigPreparation";
 import Rehearsals from "./pages/Rehearsals";
 import Charts from "./pages/Charts";
 import Tabs from "./pages/Tabs";
@@ -31,6 +32,7 @@ function App() {
           <Route path="/songs" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />
           <Route path="/gigs" element={<Gigs />} />
+          <Route path="/gigs/prepare" element={<GigPreparation />} />
           <Route path="/rehearsals" element={<Rehearsals />} />
           <Route path="/charts" element={<Charts />} />
           <Route path="/charts/:songId" element={<Charts />} />
