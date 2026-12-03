@@ -27,6 +27,7 @@ jobs:
       - run: python tests/test_member_security.py
       - run: python -m py_compile backend/band_repertoire.py tests/band_repertoire_smoke.py
       - run: python tests/test_band_repertoire.py
+      - run: python -m py_compile tests/arrangement_smoke.py
       - run: node --check frontend/public/stagehand-sw.js
       - run: node --test frontend/tests/*.test.mjs
       - run: yarn install --frozen-lockfile --network-timeout 600000
@@ -60,6 +61,7 @@ jobs:
           python tests/backup_smoke.py
           python tests/member_smoke.py
           python tests/band_repertoire_smoke.py
+          python tests/arrangement_smoke.py
       - name: Check database outage handling
         run: |
           docker compose -p stagehand-validation -f compose.validation.yml stop mongodb

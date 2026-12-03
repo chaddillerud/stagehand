@@ -67,7 +67,9 @@ def main():
     l1=request('POST','/api/setlists',{'name':marker+' set A','song_ids':[s1['id']]},expected=201)
     l2=request('POST','/api/setlists',{'name':marker+' set B','song_ids':[s2['id']]},expected=201)
     grant_a=a['id']+'|'+l1['id'];grant_b=b['id']+'|'+l2['id']
-    pdf=fixture();attach(s1['id'],pdf);attach(s2['id'],pdf)
+    variant=request('POST','/api/repertoire/variants/'+s1['id'],{'name':marker+' arrangement','band_id':a['id']},expected=201)
+    request('PUT','/api/songs/'+variant['id'],{'lyrics':'arrangement-only synthetic lyrics','key':'A'})
+    pdf=fixture();attach(s1['id'],pdf);attach(s2['id'],pdf);attach(variant['id'],pdf)
     try:
         form('/api/member-admin/invite',{'email':email,'grant':'missing|missing'},409,owner=True)
         body,_=form('/api/member-admin/invite',{'email':email,'grant':grant_a},200,owner=True)
@@ -94,6 +96,16 @@ def main():
         call('GET','/api/backup/export',401,cookie=cookie)
         call('GET','/api/member-admin',401,cookie=cookie)
         form('/api/member-admin/profile/band',{'name':'unauthorized'},401,cookie=cookie)
+        # A shared setlist grants only its current explicit song IDs, not every related arrangement.
+        call('GET','/members/media/'+variant['id']+'/pdf',404,cookie=cookie)
+        call('POST','/api/repertoire/variants/'+s1['id'],401,cookie=cookie)
+        request('PUT','/api/setlists/'+l1['id'],{'song_ids':[variant['id']],'expected_updated_at':l1['updated_at']})
+        body,_=call('GET','/members/setlist/'+l1['id']+'/song/0',200,cookie=cookie)
+        assert b'arrangement-only synthetic lyrics' in body and b'shared synthetic lyrics' not in body
+        call('GET','/members/media/'+s1['id']+'/pdf',404,cookie=cookie)
+        call('GET','/members/media/'+s2['id']+'/pdf',404,cookie=cookie)
+        actual,_=call('GET','/members/media/'+variant['id']+'/pdf',200,cookie=cookie)
+        assert actual==pdf
         form('/api/member-admin/grants',{'email':email,'band':b['id']},303,owner=True)
         body,_=call('GET','/members/',200,cookie=cookie)
         assert b'No setlists are currently shared' in body
@@ -114,6 +126,6 @@ def main():
     finally:
         # Validation project is disposable; clean the legacy library records too.
         for row in [l1,l2]: request('DELETE','/api/setlists/'+row['id'])
-        for row in [s1,s2]: request('DELETE','/api/songs/'+row['id'])
+        for row in [s1,s2,variant]: request('DELETE','/api/songs/'+row['id'])
 
 if __name__=='__main__':main()

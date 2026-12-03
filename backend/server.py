@@ -158,6 +158,7 @@ class SetListCreate(BaseModel):
     song_ids: Optional[List[str]] = []
 
 class SetListUpdate(BaseModel):
+    expected_updated_at: Optional[datetime] = None
     band: Optional[str] = Field(default=None, max_length=100)
     venue: Optional[str] = Field(default=None, max_length=200)
     gig_date: Optional[str] = Field(default=None, max_length=30)
@@ -244,7 +245,7 @@ async def delete_song(song_id: str):
         raise HTTPException(status_code=404, detail="Song not found")
 
     # Remove from all setlists
-    await db.setlists.update_many({}, {"$pull": {"song_ids": song_id}})
+    await db.setlists.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
 
     return {"message": "Song deleted successfully"}
 
@@ -645,10 +646,27 @@ async def update_setlist(setlist_id: str, input: SetListUpdate):
     if not setlist:
         raise HTTPException(status_code=404, detail="SetList not found")
 
-    update_data = {k: v for k, v in input.model_dump().items() if v is not None}
+    query = {"id": setlist_id}
+    if input.expected_updated_at is not None:
+        raw_stamp = setlist.get('updated_at')
+        try:
+            current_stamp = datetime.fromisoformat(raw_stamp.replace('Z', '+00:00')) if isinstance(raw_stamp, str) else raw_stamp
+            if not isinstance(current_stamp, datetime):
+                raise ValueError('Missing setlist timestamp')
+            expected = input.expected_updated_at
+            current_stamp = current_stamp if current_stamp.tzinfo else current_stamp.replace(tzinfo=timezone.utc)
+            expected = expected if expected.tzinfo else expected.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError, AttributeError):
+            raise HTTPException(409, 'Setlist timestamp is invalid; reload before saving')
+        if expected != current_stamp:
+            raise HTTPException(409, 'Setlist changed elsewhere. Reload before saving.')
+        query['updated_at'] = raw_stamp
+    update_data = {k: v for k, v in input.model_dump(exclude={'expected_updated_at'}).items() if v is not None}
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
-        await db.setlists.update_one({"id": setlist_id}, {"$set": update_data})
+        result = await db.setlists.update_one(query, {"$set": update_data})
+        if result.matched_count != 1:
+            raise HTTPException(409, 'Setlist changed elsewhere. Reload before saving.')
 
     updated_setlist = await db.setlists.find_one({"id": setlist_id}, {"_id": 0})
     if isinstance(updated_setlist['created_at'], str):
@@ -739,6 +757,7 @@ async def health_check():
 
 
 class VariantRequest(BaseModel):
+    band_id: Optional[BandId] = None
     name: str = Field(min_length=1, max_length=200)
     band: str = Field(default="", max_length=100)
 
@@ -754,8 +773,25 @@ async def create_variant(song_id: str, input: VariantRequest):
         raise HTTPException(status_code=422, detail="Arrangement name is required")
     values = {k: source[k] for k in SongCreate.model_fields if k in source and source[k] is not None}
     values.update(name=input.name.strip(), audio_file="", arrangement_of=source.get("arrangement_of") or song_id)
+    values["readiness"] = "unrated"
     values["bands"] = [input.band.strip()] if input.band.strip() else []
-    return await create_song(SongCreate(**values))
+    if input.band_id is None:
+        return await create_song(SongCreate(**values))
+    band = await db.stagehand_bands.find_one({"id": input.band_id}, {"_id": 0, "name": 1})
+    if band is None:
+        raise HTTPException(404, 'Band not found')
+    name = band['name']
+    if input.band.strip() and input.band.strip() != name:
+        raise HTTPException(422, 'Band label does not match selected band ID')
+    values["bands"] = [name] if len(name) <= 100 else []
+    song = Song(**SongCreate(**values).model_dump(exclude_none=True))
+    stamp = song.updated_at.isoformat()
+    song.band_repertoire = {input.band_id: BandProfile(status='learning', readiness='auto', revision=uuid.uuid4().hex, updated_at=stamp)}
+    doc = song.model_dump()
+    doc['created_at'] = song.created_at.isoformat()
+    doc['updated_at'] = stamp
+    await db.songs.insert_one(doc)
+    return song
 
 @api_router.post("/repertoire/bulk-labels")
 async def add_bulk_labels(input: BulkLabels):
