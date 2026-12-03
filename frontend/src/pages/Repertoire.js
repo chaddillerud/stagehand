@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { filterSongs, duplicateGroups, labels, summarize, formatDuration, move } from '../repertoire.mjs';
+import {useBandFocus} from '../components/BandFocus';
 const API = `${process.env.REACT_APP_BACKEND_URL || ''}/api`;
 const inputClass = 'w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-white';
 const buttonClass = 'rounded border border-zinc-700 px-3 py-2 hover:border-amber-400 disabled:opacity-40';
@@ -32,15 +33,16 @@ function Metadata({song, onSaved}) {
   </section>;
 }
 export default function Repertoire() {
+  const focus=useBandFocus();
   const [songs,setSongs]=useState([]),[setlists,setSetlists]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [query,setQuery]=useState(''),[band,setBand]=useState(''),[readiness,setReadiness]=useState(''),[selected,setSelected]=useState([]),[editId,setEditId]=useState('');
   const [bulkBand,setBulkBand]=useState(''),[bulkTag,setBulkTag]=useState(''),[busy,setBusy]=useState(false);
-  const [plan,setPlan]=useState(emptyPlan),[order,setOrder]=useState([]),[template,setTemplate]=useState('');
+  const [plan,setPlan]=useState({...emptyPlan,band:focus.name}),[order,setOrder]=useState([]),[template,setTemplate]=useState('');
   const navigate=useNavigate();
   useEffect(()=>{const c=new AbortController();Promise.all([axios.get(`${API}/songs`,{signal:c.signal}),axios.get(`${API}/setlists`,{signal:c.signal})]).then(([a,b])=>{if(!c.signal.aborted){setSongs(a.data);setSetlists(b.data);setLoading(false);}}).catch(()=>{if(!c.signal.aborted){setError('Could not load repertoire. Retry when connected.');setLoading(false);}});return()=>c.abort();},[]);
   const bands=useMemo(()=>[...new Set(songs.flatMap(s=>s.bands||[]))].sort(),[songs]);
-  const filtered=useMemo(()=>filterSongs(songs,query,band,readiness),[songs,query,band,readiness]);
-  const duplicates=useMemo(()=>duplicateGroups(songs),[songs]);
+  const filtered=filterSongs(songs.filter(focus.song),query,band,readiness);
+  const duplicates=duplicateGroups(songs.filter(focus.song));
   const byId=useMemo(()=>new Map(songs.map(s=>[s.id,s])),[songs]);
   const planSongs=order.map(id=>byId.get(id)).filter(Boolean),stats=summarize(planSongs);
   const editing=byId.get(editId);
@@ -57,7 +59,7 @@ export default function Repertoire() {
     <div className="border border-zinc-800 rounded p-3 space-y-2"><h2 className="font-semibold">Bulk labels</h2><Field label="Add band" value={bulkBand} onChange={setBulkBand}/><Field label="Add tag" value={bulkTag} onChange={setBulkTag}/><button disabled={busy||!selected.length||(!bulkBand.trim()&&!bulkTag.trim())} className={buttonClass} onClick={()=>run(async()=>{const {data}=await axios.post(`${API}/repertoire/bulk-labels`,{song_ids:selected,band:bulkBand,tag:bulkTag});const r=await axios.get(`${API}/songs`);setSongs(r.data);toast.success(`${data.matched} of ${data.requested} songs matched`);})}>Add labels to selected</button></div>
     <details className="border border-zinc-800 p-3 rounded"><summary>Possible duplicates ({duplicates.length} groups)</summary>{duplicates.map((g,i)=><div key={i} className="py-2">{g.map(s=><button key={s.id} onClick={()=>setEditId(s.id)} className="block text-amber-400">{s.name} · {s.artist||'Unknown artist'} · {s.key||'No key'}</button>)}</div>)}<p className="text-xs text-zinc-500">Review only; nothing is automatically merged or deleted.</p></details>
     {editing&&<Metadata key={`${editing.id}-${editing.updated_at}`} song={editing} onSaved={saveSong}/>}
-    </section><section className="rounded-xl border border-zinc-700 p-4 space-y-3"><h2 className="text-xl font-bold">Setlist planner</h2><p className="text-sm text-zinc-400">Add songs from the library, reuse a setlist as a template, and plan the performance.</p><select aria-label="Use existing setlist as template" className={inputClass} value={template} onChange={e=>applyTemplate(e.target.value)}><option value="">Start from a template (optional)</option>{setlists.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select>
+    </section><section className="rounded-xl border border-zinc-700 p-4 space-y-3"><h2 className="text-xl font-bold">Setlist planner</h2><p className="text-sm text-zinc-400">Add songs from the library, reuse a setlist as a template, and plan the performance.</p><select aria-label="Use existing setlist as template" className={inputClass} value={template} onChange={e=>applyTemplate(e.target.value)}><option value="">Start from a template (optional)</option>{setlists.filter(focus.list).map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select>
     {Object.keys(emptyPlan).map(k=><Field key={k} label={k.replace('_',' ')} type={k==='gig_date'?'date':'text'} value={plan[k]} onChange={v=>setPlan(old=>({...old,[k]:v}))}/>)}
     <div className="grid grid-cols-2 gap-2 text-sm bg-zinc-900 p-3 rounded"><span>Known duration: {formatDuration(stats.total)}</span><span>Unknown durations: {stats.unknown}</span><span>Average BPM: {stats.averageBpm??'—'}</span><span>Key transitions: {stats.keyChanges}</span><span className="col-span-2">Keys: {Object.entries(stats.keys).map(([k,n])=>`${k} (${n})`).join(', ')||'—'}</span></div>
     <ol className="space-y-1">{planSongs.map((s,i)=><li key={`${s.id}-${i}`} className="flex gap-2 items-center border-b border-zinc-800 py-2"><span className="flex-1 min-w-0 truncate">{i+1}. {s.name} <span className="text-zinc-500 text-xs">{s.key} {s.duration}</span></span><button aria-label="Move up" className={buttonClass} onClick={()=>setOrder(old=>move(old,i,-1))} disabled={!i}>↑</button><button aria-label="Move down" className={buttonClass} onClick={()=>setOrder(old=>move(old,i,1))} disabled={i===order.length-1}>↓</button><button aria-label="Remove song" className={buttonClass} onClick={()=>setOrder(old=>old.filter((_,j)=>j!==i))}>×</button></li>)}</ol>

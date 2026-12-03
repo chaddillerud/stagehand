@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import {useBandFocus} from "../components/BandFocus";
 import {rememberWork} from "../home.mjs";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -9,16 +10,18 @@ const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 export default function SetListEditor() {
+  const focus=useBandFocus();
   const { id } = useParams();
   const navigate = useNavigate();
   const [setlist, setSetlist] = useState(null);
   const [songs, setSongs] = useState([]);
   const [allSongs, setAllSongs] = useState([]);
   const [name, setName] = useState("");
+  const [bandName,setBandName]=useState("");
   const [showAddSongModal, setShowAddSongModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy,setBusy]=useState(false);
-  const dirty=!!setlist&&(name!==setlist.name||JSON.stringify(songs.map(s=>s.id))!==JSON.stringify(setlist.song_ids||[]));
+  const dirty=!!setlist&&(name!==setlist.name||bandName!==(setlist.band||"")||JSON.stringify(songs.map(s=>s.id))!==JSON.stringify(setlist.song_ids||[]));
   useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
 
   useEffect(() => {
@@ -36,6 +39,7 @@ export default function SetListEditor() {
       setSetlist(setlistRes.data);
       rememberWork("setlist",setlistRes.data.id);
       setName(setlistRes.data.name);
+      setBandName(setlistRes.data.band||"");
       setAllSongs(allSongsRes.data);
 
       // Load songs in order
@@ -78,6 +82,7 @@ export default function SetListEditor() {
     try {
       const {data}=await axios.put(`${API}/setlists/${id}`, {
         name,
+        band: bandName,
         song_ids: songs.map(s => s.id)
       });
       setSetlist(data);
@@ -172,7 +177,7 @@ export default function SetListEditor() {
     );
   }
 
-  const availableSongs = allSongs.filter(s => !songs.find(song => song.id === s.id));
+  const availableSongs = allSongs.filter(focus.song).filter(s => !songs.find(song => song.id === s.id));
 
   return (
     <div className="min-h-screen p-4 md:p-8 lg:p-12">
@@ -203,6 +208,7 @@ export default function SetListEditor() {
             />
           </div>
 
+          <label className="block mb-4 text-sm text-zinc-400">Setlist band<select aria-label="Setlist band" value={bandName} onChange={e=>setBandName(e.target.value)} className="block mt-1 bg-zinc-900 border border-zinc-700 rounded p-2 text-white max-w-full"><option value="">Unassigned</option>{bandName&&!focus.bands.some(b=>b.name===bandName)&&<option value={bandName}>{bandName}</option>}{focus.bands.filter(b=>b.name.length<=100).map(b=><option key={b.id} value={b.name}>{b.name}</option>)}</select></label>
           <div className="flex flex-wrap gap-3">
             <button
               data-testid="save-setlist-btn"

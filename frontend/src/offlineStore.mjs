@@ -3,7 +3,7 @@ export const PREFIX = 'stagehand.offline.v1.';
 const storage = () => window.localStorage;
 export function saveSnapshot(setlist, songs, target = storage(), scoreCache = "") {
   if (!setlist?.id || !Array.isArray(songs) || !songs.length) throw new Error('Empty setlist');
-  const record = { version: 1, id: setlist.id, name: setlist.name, savedAt: new Date().toISOString(), scoreCache, songs: songs.map(s => ({
+  const record = { version: 1, id: setlist.id, name: setlist.name, band: setlist.band||"", band_ids: setlist.band_ids||[], savedAt: new Date().toISOString(), scoreCache, songs: songs.map(s => ({
     id: s.id, name: s.name, artist: s.artist, key: s.key, tempo: s.tempo, duration: s.duration, notes: s.notes, lyrics: s.lyrics,
     chord_chart: s.chord_chart, chart_key: s.chart_key, tab_text: s.tab_text, performance_display: s.performance_display,
     ...(scoreCache && s.score_file && s.score_pages ? {score_file:s.score_file,score_pages:s.score_pages,offline_score:true} : {}),

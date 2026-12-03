@@ -1,6 +1,7 @@
 import "@/App.css";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import WorkspaceNav from "./components/WorkspaceNav";
+import {BandFocusProvider,BandGate} from "./components/BandFocus";
 import Dashboard from "./pages/Dashboard";
 import Home from "./pages/Home";
 import SetListEditor from "./pages/SetListEditor";
@@ -22,8 +23,9 @@ function App() {
     <div className="App">
       <Toaster position="top-right" />
       <BrowserRouter>
+        <BandFocusProvider>
         <WorkspaceNav />
-        <Routes>
+        <BandGate><Routes>
           <Route path="/" element={<Home />} />
           <Route path="/songs" element={<Dashboard />} />
           <Route path="/repertoire" element={<Repertoire />} />
@@ -41,7 +43,8 @@ function App() {
           <Route path="/setlist/:id/print" element={<PrintSetlist />} />
           <Route path="/song/:id" element={<SongEditor />} />
           <Route path="/prompter/:setlistId" element={<Teleprompter />} />
-        </Routes>
+        </Routes></BandGate>
+        </BandFocusProvider>
       </BrowserRouter>
     </div>
   );

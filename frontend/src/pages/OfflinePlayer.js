@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {useBandFocus} from '../components/BandFocus';
+import {snapshotMatches} from '../bandScope.mjs';
 import { Link, useParams } from 'react-router-dom';
 import { listSnapshots, readSnapshot, durationSeconds } from '../offlineStore.mjs';
 import {removeOfflineSet,validScoreCache} from '../offlineScores.mjs';
@@ -13,8 +15,10 @@ import PedalSettings from '../components/PedalSettings';
 import {isScroll,scrollElement} from '../pedals.mjs';
 
 export default function OfflinePlayer() {
+  const focus=useBandFocus();
   const { id } = useParams();
   const [records, setRecords] = useState(() => { try { return listSnapshots(); } catch { return []; } });
+  const visibleRecords=records.filter(r=>snapshotMatches(r,focus.id,focus.offlineName));
   const record = React.useMemo(()=>id ? readSnapshot(id) : null,[id,records]);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -82,7 +86,8 @@ export default function OfflinePlayer() {
     <Link className="text-yellow-400 underline" to="/">Online dashboard</Link>
     {id && <p className="mt-4">This setlist is not saved on this device.</p>}
     {records.length===0 && <p className="mt-5">No saved setlists. Open a setlist in the online teleprompter and choose Prepare offline.</p>}
-    {records.map(r=><div key={r.id} className="border border-zinc-700 rounded my-3 p-4 flex flex-wrap items-center gap-4">
+    {focus.id&&!visibleRecords.length&&<p className="text-sm text-zinc-400 mt-3">No offline copies for this band. Choose All bands to see older or unassigned snapshots.</p>}
+    {visibleRecords.map(r=><div key={r.id} className="border border-zinc-700 rounded my-3 p-4 flex flex-wrap items-center gap-4">
       <Link className="flex-1 text-yellow-400 text-xl" to={`/offline/${encodeURIComponent(r.id)}`}>{r.name}<div className="text-xs text-zinc-400">{r.songs.length} songs · Saved {new Date(r.savedAt).toLocaleString()}</div></Link>
       <button className={button} onClick={async()=>{if(window.confirm('Remove the offline copy and its downloaded PDF pages from this device?')){await removeOfflineSet(r.id);setRecords(listSnapshots());}}}>Remove</button>
     </div>)}

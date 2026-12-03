@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse, JSONResponse
 from build_version import build_version
 from dotenv import load_dotenv
@@ -276,7 +276,7 @@ async def import_song(file: UploadFile = File(...)):
 
 # Create song from audio file (upload, transcribe, extract duration - all in one)
 @api_router.post("/songs/from-audio")
-async def create_song_from_audio(file: UploadFile = File(...)):
+async def create_song_from_audio(file: UploadFile = File(...), band: str = Query(default="", max_length=150)):
     """Create a new song from an audio file - transcribes lyrics and extracts duration"""
 
     # Validate file type
@@ -343,6 +343,7 @@ async def create_song_from_audio(file: UploadFile = File(...)):
         "id": song_id,
         "name": default_name,
         "artist": "",
+        "bands": [band.strip()] if band.strip() else [],
         "key": "",
         "tempo": "",
         "duration": extracted_duration,

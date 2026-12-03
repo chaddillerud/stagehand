@@ -4,6 +4,7 @@ import {rememberWork} from "../home.mjs";
 import axios from "axios";
 import { toast } from "sonner";
 import {prepareOfflineSet} from "../offlineScores.mjs";
+import {useBandFocus} from "../components/BandFocus";
 import ChordChart from "../components/ChordChart";
 import TabView from "../components/TabView";
 import ScoreView from "../components/ScoreView";
@@ -51,6 +52,7 @@ function readSession(key) {
 }
 
 export default function Teleprompter() {
+  const focus=useBandFocus();
   const { setlistId } = useParams();
   const [setlist, setSetlist] = useState(null);
   const [songs, setSongs] = useState([]);
@@ -583,15 +585,16 @@ export default function Teleprompter() {
   }, [clickTrackEnabled, isPlaying, currentIndex, activeBpm, isCountingIn]);
 
   const prepareOffline = async () => {
+    const snapshotSet={...setlist,band_ids:[...new Set(focus.gigs.filter(g=>(g.sets||[]).some(s=>s.setlist_id===setlist?.id)).map(g=>g.band_id).filter(Boolean))]};
     if(preparingOffline)return;
     if (!window.confirm('Save this setlist, text and original PDF page images on this device? Anyone using this browser profile may read them. Audio is not included.')) return;
     setPreparingOffline(true);
     try {
       if (!navigator.serviceWorker || !window.caches) throw new Error('Offline support unavailable in this browser');
-      const cache = await caches.open('stagehand-shell-v2.0.0');
+      const cache = await caches.open('stagehand-shell-v2.0.1');
       if (!navigator.serviceWorker.controller || !(await cache.match('/index.html'))) throw new Error('Offline app is not ready. Reload while connected and retry.');
-      try{await prepareOfflineSet(setlist,songs,{api:API,onProgress:(n,total)=>{if(n===1||n===total||n%10===0)toast.info(`Saving PDF pages ${n}/${total}`);}});}
-      catch(error){if(!window.confirm(`${error.message}\n\nSave a text-only offline copy instead?`))throw error;await prepareOfflineSet(setlist,songs,{api:API,withScores:false});}
+      try{await prepareOfflineSet(snapshotSet,songs,{api:API,onProgress:(n,total)=>{if(n===1||n===total||n%10===0)toast.info(`Saving PDF pages ${n}/${total}`);}});}
+      catch(error){if(!window.confirm(`${error.message}\n\nSave a text-only offline copy instead?`))throw error;await prepareOfflineSet(snapshotSet,songs,{api:API,withScores:false});}
       toast.success('Offline set saved. Test with Wi-Fi off before the show.');
     } catch (error) { toast.error(error.message || 'Unable to save offline copy'); }
     finally{setPreparingOffline(false);}

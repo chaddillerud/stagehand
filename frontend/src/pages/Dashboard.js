@@ -4,12 +4,17 @@ import axios from "axios";
 import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
+import {useBandFocus} from "../components/BandFocus";
+import {sortSongs} from "../bandScope.mjs";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const focus=useBandFocus();
+  const [sort,setSort]=useState({key:"name",dir:1});
+  const sortBy=key=>setSort(old=>({key,dir:old.key===key?-old.dir:1}));
   const [songs, setSongs] = useState([]);
   const [showNewSetListModal, setShowNewSetListModal] = useState(()=>new URLSearchParams(window.location.search).get("newSetlist")==="1");
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
@@ -35,7 +40,8 @@ export default function Dashboard() {
   }, []);
 
   // Filter songs by search query
-  const filteredSongs = songs.filter(song => {
+  const scopedSongs=songs.filter(focus.song);
+  const filteredSongs = sortSongs(scopedSongs.filter(song => {
     if (!searchQuery.trim()) return true;
     const query = searchQuery.toLowerCase();
     return (
@@ -43,7 +49,7 @@ export default function Dashboard() {
       song.artist?.toLowerCase().includes(query) ||
       [song.key,song.lyrics,song.notes,...(song.tags||[]),...(song.bands||[])].some(v => String(v||'').toLowerCase().includes(query))
     );
-  });
+  }),sort.key,sort.dir);
 
   useEffect(() => {
     loadData();
@@ -75,7 +81,8 @@ export default function Dashboard() {
     try {
       const response = await axios.post(`${API}/setlists`, {
         name: newSetListName.trim(),
-        song_ids: selectedSongIds
+        band: focus.name,
+        song_ids: selectedSongIds.filter(id=>scopedSongs.some(s=>s.id===id))
       });
       try{localStorage.setItem('stagehand.last-setlist',response.data.id);}catch{}
       setNewSetListName("");
@@ -98,7 +105,7 @@ export default function Dashboard() {
   };
 
   const selectAllSongs = () => {
-    setSelectedSongIds(songs.map(s => s.id));
+    setSelectedSongIds(scopedSongs.map(s => s.id));
   };
 
   const deselectAllSongs = () => {
@@ -132,7 +139,7 @@ export default function Dashboard() {
     formData.append("file", audioFile);
 
     try {
-      const response = await axios.post(`${API}/songs/from-audio`, formData, {
+      const response = await axios.post(`${API}/songs/from-audio?band=${encodeURIComponent(focus.name)}`, formData, {
         headers: { "Content-Type": "multipart/form-data" }
       });
       
@@ -159,6 +166,7 @@ export default function Dashboard() {
     try {
       const newSong = {
         name: `${song.name} (Copy)`,
+        bands: [...new Set([...(song.bands||[]),...(focus.name?[focus.name]:[])])],
         artist: song.artist || "",
         key: song.key || "",
         tempo: song.tempo || "",
@@ -221,7 +229,7 @@ export default function Dashboard() {
           <div className="flex items-center gap-2">
             <a className="text-sm text-amber-300 rounded border border-zinc-700 px-3 py-2" href="/repertoire">Repertoire &amp; setlist planner</a>
             <button data-testid="shortcuts-btn" onClick={()=>setShowShortcutsModal(true)} title="Keyboard shortcuts (?)" className="text-zinc-400 hover:text-amber-400 p-2"><HelpCircle size={20}/></button>
-            <button data-testid="clear-all-data-btn" onClick={clearAllData} title="Clear all data" className="text-zinc-500 hover:text-red-500 p-2"><Trash2 size={20}/></button>
+            <button disabled={!!focus.id} data-testid="clear-all-data-btn" onClick={clearAllData} title="Clear all data" className="text-zinc-500 hover:text-red-500 p-2"><Trash2 size={20}/></button>
           </div>
         </div>
 
@@ -285,58 +293,19 @@ export default function Dashboard() {
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-12 text-center">
               <Music size={48} className="mx-auto mb-4 text-zinc-700" strokeWidth={1.5} />
               <p className="text-zinc-500">
-                {searchQuery ? `No songs matching "${searchQuery}"` : "No songs yet. Create or import one!"}
+                {searchQuery ? `No songs matching "${searchQuery}"` : (focus.id?"No songs in this band focus. Assign songs in Repertoire or select All bands.":"No songs yet. Create or import one!")}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredSongs.map((song) => (
-                <div
-                  key={song.id}
-                  data-testid={`song-card-${song.id}`}
-                  onClick={() => navigate(`/song/${song.id}`)}
-                  className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-5 hover:border-amber-500/50 transition-all cursor-pointer group relative"
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex-1">
-                      <h3 className="text-lg font-semibold text-white group-hover:text-amber-400 transition-colors">
-                        {song.name}
-                      </h3>
-                      {song.artist && (
-                        <p className="text-zinc-500 text-sm">{song.artist}</p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex gap-3 text-xs font-mono text-zinc-600">
-                      {song.key && <span>KEY: {song.key}</span>}
-                      {song.tempo && <span>BPM: {song.tempo}</span>}
-                      {song.duration && <span>{song.duration}</span>}
-                      {song.audio_file && (
-                        <span className="text-emerald-500" title="Has practice track">♪</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-auto">
-                      <button
-                        data-testid={`duplicate-song-${song.id}`}
-                        onClick={(e) => { e.stopPropagation(); e.preventDefault(); duplicateSong(song); }}
-                        title="Duplicate"
-                        className="text-zinc-500 hover:text-violet-400 hover:bg-violet-500/10 p-2 rounded-lg transition-colors"
-                      >
-                        <Copy size={18} strokeWidth={1.5} />
-                      </button>
-                      <button
-                        data-testid={`delete-song-${song.id}`}
-                        onClick={(e) => { e.stopPropagation(); e.preventDefault(); deleteSong(song.id, song.name); }}
-                        title="Delete"
-                        className="text-zinc-500 hover:text-red-400 hover:bg-red-500/10 p-2 rounded-lg transition-colors"
-                      >
-                        <Trash2 size={18} strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto rounded-lg border border-zinc-800">
+              <table className="w-full text-left text-sm whitespace-nowrap" aria-label="Song library">
+                <thead className="bg-zinc-900 text-zinc-400"><tr>{[['name','Title'],['artist','Artist'],['key','Key'],['tempo','BPM'],['duration','Length'],['audio','Audio']].map(([key,label])=><th key={key} scope="col" className="px-3 py-2" aria-sort={sort.key===key?(sort.dir===1?'ascending':'descending'):'none'}><button className="hover:text-amber-300" onClick={()=>sortBy(key)}>{label}{sort.key===key?(sort.dir===1?' ↑':' ↓'):''}</button></th>)}<th scope="col" className="px-3 py-2 text-right">Actions</th></tr></thead>
+                <tbody className="divide-y divide-zinc-800">{filteredSongs.map(song=><tr key={song.id} data-testid={`song-card-${song.id}`} className="hover:bg-zinc-900/60">
+                  <td className="px-3 py-2 min-w-[11rem] whitespace-normal"><a href={`/song/${encodeURIComponent(song.id)}`} className="font-semibold text-white hover:text-amber-300">{song.name}</a></td>
+                  <td className="px-3 py-2 whitespace-normal text-zinc-400">{song.artist||'—'}</td><td className="px-3 py-2 font-mono">{song.key||'—'}</td><td className="px-3 py-2 font-mono">{song.tempo||'—'}</td><td className="px-3 py-2 font-mono">{song.duration||'—'}</td><td className="px-3 py-2">{song.audio_file?<span title="Has practice recording" className="text-emerald-400">♪</span>:'—'}</td>
+                  <td className="px-3 py-2"><div className="flex justify-end gap-1"><button data-testid={`duplicate-song-${song.id}`} onClick={()=>duplicateSong(song)} aria-label={`Duplicate ${song.name}`} title="Duplicate" className="p-2 text-zinc-400 hover:text-amber-300"><Copy size={17}/></button><button data-testid={`delete-song-${song.id}`} onClick={()=>deleteSong(song.id,song.name)} aria-label={`Delete ${song.name}`} title="Delete" className="p-2 text-zinc-400 hover:text-red-400"><Trash2 size={17}/></button></div></td>
+                </tr>)}</tbody>
+              </table>
             </div>
           )}
         </div>
@@ -349,6 +318,7 @@ export default function Dashboard() {
             <h3 className="text-2xl font-oswald font-bold uppercase mb-4 text-amber-400">
               Create Set List
             </h3>
+            {focus.name&&<p className="text-sm text-amber-300 mb-2">Band: {focus.name}</p>}
             <input
               data-testid="setlist-name-input"
               type="text"
@@ -384,10 +354,10 @@ export default function Dashboard() {
               </div>
               
               <div className="border border-zinc-800 rounded-lg max-h-60 overflow-y-auto bg-zinc-950/50">
-                {songs.length === 0 ? (
+                {scopedSongs.length === 0 ? (
                   <p className="text-zinc-500 text-sm p-4 text-center">No songs yet</p>
                 ) : (
-                  songs.map((song) => (
+                  scopedSongs.map((song) => (
                     <label
                       key={song.id}
                       className="flex items-center gap-3 px-4 py-3 hover:bg-zinc-800/50 cursor-pointer border-b border-zinc-800/50 last:border-0"

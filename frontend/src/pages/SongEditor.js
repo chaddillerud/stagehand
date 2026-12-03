@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import {rememberWork} from "../home.mjs";
+import {useBandFocus} from "../components/BandFocus";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { ArrowLeft, Save, Trash2, Wand2, Upload, Music, X, Loader2, Mic } from "lucide-react";
@@ -18,6 +19,7 @@ export default function SongEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
   const isNew = id === 'new';
+  const focus=useBandFocus();
   const audioInputRef = useRef(null);
   const pendingFileRef = useRef(null);
 
@@ -172,7 +174,7 @@ export default function SongEditor() {
     const data={...draft,lyrics:typeof formattedLyrics==='string'?formattedLyrics:lyrics};
     if(data.chord_chart.trim()&&(isNew||data.chord_chart!==loaded?.chord_chart||data.chart_key!==loaded?.chart_key)&&!/^[A-G][#b]?m?$/.test(data.chart_key)){toast.error('Confirm the chord-shape key for your chart (e.g. G or Am).');setSection('music');return;}
     try{data.tab_text=normalizeTab(data.tab_text);}catch(e){toast.error(e.message);return;}
-    const payload=isNew?data:Object.fromEntries(Object.entries(data).filter(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':''))));
+    const payload=isNew?{...data,bands:focus.name?[focus.name]:[]}:Object.fromEntries(Object.entries(data).filter(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':''))));
     if(!isNew&&!Object.keys(payload).length){toast.success('No changes to save');return;}
     setSaving(true);
     try{

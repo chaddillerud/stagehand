@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useLocation} from 'react-router-dom';
+import {BandSelector,useBandFocus} from './BandFocus';
 import axios from 'axios';
 import info from '../buildInfo.json';
 import {chooseSetlist,workspaceFor} from '../workspaceNav.mjs';
@@ -9,6 +10,7 @@ const entries=[['/','Home'],['/songs','Songs'],['/gigs','Gigs'],['/rehearsals','
 const storageKey='stagehand.last-setlist';
 export default function WorkspaceNav(){
   const {pathname}=useLocation();
+  const focus=useBandFocus();
   const [lists,setLists]=useState([]),[selected,setSelected]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(false);
   const nav=useRef(null),dropdown=useRef(null),request=useRef(null);
   useLayoutEffect(()=>{
@@ -30,7 +32,7 @@ export default function WorkspaceNav(){
   const refresh=async()=>{
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError('');setLists([]);
     try{const {data}=await axios.get(API+'/setlists',{signal:c.signal});if(c.signal.aborted)return;
-      const rows=[...data].sort((a,b)=>a.name.localeCompare(b.name));let remembered='';try{remembered=localStorage.getItem(storageKey)||'';}catch{}
+      const rows=data.filter(focus.list).sort((a,b)=>a.name.localeCompare(b.name));let remembered='';try{remembered=localStorage.getItem(storageKey)||'';}catch{}
       setLists(rows);setSelected(chooseSetlist(rows,pathname,remembered));
     }catch(e){if(!c.signal.aborted){setLists([]);setSelected('');setError('Setlists unavailable. Retry when connected.');}}
     finally{if(!c.signal.aborted)setLoading(false);}
@@ -42,7 +44,7 @@ export default function WorkspaceNav(){
   return <nav ref={nav} aria-label="Main navigation" className="stagehand-global-nav sticky top-0 z-40 border-b border-zinc-800 bg-zinc-950 text-white px-3 py-2 print:hidden">
     <div className="flex flex-wrap items-center gap-2 max-w-7xl mx-auto">
       <a href="/" className="text-amber-400 font-oswald font-bold tracking-wide text-lg mr-2">STAGEHAND</a>
-      <span className="text-xs text-zinc-500 mr-auto">v{info.version}</span>
+      <BandSelector/><span className="text-xs text-zinc-500 mr-auto">v{info.version}</span>
       <button type="button" className="md:hidden rounded border border-zinc-700 px-3 py-2 text-sm" aria-expanded={expanded} aria-controls="stagehand-nav-links" onClick={()=>{setExpanded(v=>!v);if(dropdown.current)dropdown.current.open=false;}}>Menu</button>
       <div id="stagehand-nav-links" className={`${expanded?'flex':'hidden'} md:flex w-full md:w-auto flex-wrap items-center gap-1`}>
         {entries.slice(0,2).map(link)}
@@ -52,7 +54,7 @@ export default function WorkspaceNav(){
             <p className="text-xs text-zinc-400">Saved setlists · Open to edit, or play the saved order</p>
             {loading&&<p role="status" className="text-sm text-zinc-400">Loading…</p>}
             {error&&<p role="alert" className="text-xs text-amber-300">{error} <button type="button" onClick={refresh} className="underline">Retry</button></p>}
-            {!loading&&!error&&!lists.length&&<p className="text-sm text-zinc-400">No setlists yet.</p>}
+            {!loading&&!error&&!lists.length&&<p className="text-sm text-zinc-400">No setlists in this band focus.</p>}
             {!loading&&lists.length>0&&<div className="max-h-[50dvh] overflow-y-auto space-y-1" aria-label="Saved setlists">{lists.map(s=><div key={s.id} className={'flex items-center gap-2 rounded p-2 '+(selected===s.id?'bg-zinc-800':'hover:bg-zinc-900')}>
               <a className="flex-1 min-w-0 text-sm" href={'/setlist/'+encodeURIComponent(s.id)} onClick={()=>choose(s.id)}><span className="block break-words">{s.name}</span><span className="block text-xs text-zinc-400">{s.song_ids?.length||0} songs{selected===s.id?' · Selected':''}</span></a>
               {(s.song_ids?.length||0)>0&&<a className="shrink-0 rounded bg-emerald-700 px-3 py-2 text-xs" aria-label={'Perform '+s.name} href={'/prompter/'+encodeURIComponent(s.id)} onClick={()=>choose(s.id)}>Perform</a>}
