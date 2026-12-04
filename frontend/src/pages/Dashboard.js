@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 import {useBandFocus} from "../components/BandFocus";
 import {sortSongs} from "../bandScope.mjs";
+import {carriesFiles,pickDroppedAudio} from "../audioDrop.mjs";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -20,6 +21,7 @@ export default function Dashboard() {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
+  const [dragDepth, setDragDepth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -100,7 +102,7 @@ export default function Dashboard() {
       setSongs([...songs, response.data]);
       setAudioFile(null);
       setShowAudioSongModal(false);
-      toast.success("Song created from audio! Opening editor...");
+      toast.success(response.data.chord_chart ? "Song created with lyrics and draft chords. Verify the chords by ear." : "Song created from audio! Opening editor...");
       
       // Navigate to edit the new song
       navigate(`/song/${response.data.id}`);
@@ -175,8 +177,32 @@ export default function Dashboard() {
     );
   }
 
+  // Drop a recording anywhere on the library to start a new song from it.
+  const dragProps = {
+    onDragEnter: (e) => { if (carriesFiles(e.dataTransfer)) { e.preventDefault(); setDragDepth(d => d + 1); } },
+    onDragOver: (e) => { if (carriesFiles(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = isCreatingFromAudio ? 'none' : 'copy'; } },
+    onDragLeave: (e) => { if (carriesFiles(e.dataTransfer)) setDragDepth(d => Math.max(0, d - 1)); },
+    onDrop: (e) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      e.preventDefault(); setDragDepth(0);
+      if (isCreatingFromAudio) return;
+      const {file, error} = pickDroppedAudio(e.dataTransfer.files);
+      if (error) { toast.error(error); return; }
+      setAudioFile(file); setShowAudioSongModal(true);
+    },
+  };
+
   return (
-    <div className="min-h-screen p-4 md:p-8 lg:p-12">
+    <div className="min-h-screen p-4 md:p-8 lg:p-12 relative" {...dragProps}>
+      {dragDepth > 0 && !isCreatingFromAudio && (
+        <div className="fixed inset-0 z-40 pointer-events-none bg-black/70 border-4 border-dashed border-green-500 flex items-center justify-center" aria-hidden="true">
+          <div className="text-center text-green-300 font-oswald uppercase tracking-wider">
+            <Mic size={40} className="mx-auto mb-2" />
+            <p className="text-2xl font-bold">Drop recording to create a song</p>
+            <p className="text-sm text-zinc-300 normal-case tracking-normal">Lyrics are transcribed; chords, key and tempo are drafted for you to verify.</p>
+          </div>
+        </div>
+      )}
       <div className="max-w-7xl mx-auto">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
           <BuildVersion />
@@ -274,7 +300,7 @@ export default function Dashboard() {
               New Song from Audio
             </h3>
             <p className="text-zinc-400 text-sm mb-4">
-              Upload an audio file to create a new song. Lyrics will be automatically transcribed and duration extracted.
+              Choose or drop a recording to create a new song. Lyrics are transcribed and duration extracted. Guitar chords, key and tempo are detected as a draft chord chart — verify them by ear.
             </p>
             <div className="bg-green-900/30 border border-green-600 p-3 rounded-none mb-4">
               <p className="text-green-400 text-xs">

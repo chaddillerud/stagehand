@@ -1,6 +1,7 @@
 from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse, JSONResponse
 from build_version import build_version
+import chord_detect
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -278,6 +279,11 @@ async def import_song(file: UploadFile = File(...)):
     return await create_song(song_data)
 
 
+DRAFT_CHORD_NOTE = "Chords, key and tempo were auto-detected from the recording as a draft. Verify by ear before performing."
+
+whisper_timings = chord_detect.whisper_timings
+
+
 # Create song from audio file (upload, transcribe, extract duration - all in one)
 @api_router.post("/songs/from-audio")
 async def create_song_from_audio(file: UploadFile = File(...), band: str = Query(default="", max_length=150)):
@@ -320,24 +326,42 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
     except Exception as e:
         logger.warning(f"Could not extract duration from audio: {e}")
 
-    # Transcribe audio
-    transcribed_lyrics = ""
-    try:
-        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        with open(audio_path, "rb") as audio_file:
-            response = await stt.audio.transcriptions.create(
-                file=audio_file,
-                model="whisper-1",
-                response_format="text"
-            )
-        # Extract text from response
-        if isinstance(response, str):
-            transcribed_lyrics = response
-        else:
-            transcribed_lyrics = getattr(response, 'text', str(response))
-        logger.info(f"Transcribed audio for new song {song_id}")
-    except Exception as e:
-        logger.warning(f"Could not transcribe audio: {e}")
+    # Transcribe lyrics (with word timings) and detect draft chords concurrently; either may fail independently.
+    async def transcribe_words():
+        try:
+            stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            with open(audio_path, "rb") as audio_file:
+                response = await stt.audio.transcriptions.create(
+                    file=audio_file,
+                    model="whisper-1",
+                    response_format="verbose_json",
+                    timestamp_granularities=["word", "segment"],
+                )
+            logger.info(f"Transcribed audio for new song {song_id}")
+            return whisper_timings(response)
+        except Exception as e:
+            logger.warning(f"Could not transcribe audio: {e}")
+            return "", [], []
+
+    async def detect_chords():
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(lambda: chord_detect.analyze(chord_detect.decode(str(audio_path)))), timeout=180)
+        except Exception as e:
+            logger.warning(f"Could not detect chords: {e}")
+            return None
+
+    (transcribed_lyrics, words, lines), analysis = await asyncio.gather(transcribe_words(), detect_chords())
+    detected = {}
+    if analysis is not None:
+        chart = chord_detect.chordpro(analysis, words, lines)
+        if chart:
+            detected['chord_chart'] = chart[:100000]
+            detected['notes'] = DRAFT_CHORD_NOTE
+        if analysis.key:
+            detected['key'] = analysis.key
+            detected['chart_key'] = analysis.key
+        if analysis.tempo:
+            detected['tempo'] = str(analysis.tempo)
 
     # Use filename (without extension) as default song name
     default_name = os.path.splitext(file.filename)[0]
@@ -357,6 +381,7 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    song_doc.update(detected)
 
     await db.songs.insert_one(song_doc)
 
