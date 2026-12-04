@@ -6,6 +6,7 @@ import axios from "axios";
 import { toast } from "sonner";
 import {prepareOfflineSet} from "../offlineScores.mjs";
 import {shellReady,performanceSnapshotSource} from "../offlineShell.mjs";
+import {readPosition,writePosition,restoreOnlineIndex,restoreMessage} from "../performanceSession.mjs";
 import {useBandFocus} from "../components/BandFocus";
 import ChordChart from "../components/ChordChart";
 import TabView from "../components/TabView";
@@ -47,11 +48,6 @@ function readPreference(key, fallback, allowed) {
     const value = localStorage.getItem(`stagehand.display.${key}`);
     return allowed.includes(value) ? value : fallback;
   } catch { return fallback; }
-}
-
-function readSession(key) {
-  try { return JSON.parse(sessionStorage.getItem(key) || 'null'); }
-  catch { return null; }
 }
 
 export default function Teleprompter() {
@@ -125,11 +121,11 @@ export default function Teleprompter() {
       const { data } = await axios.get(`${API}/setlists/${setlistId}/performance`, { signal, timeout: 15000 });
       if (signal?.aborted) return;
       const orderedSongs = data.songs;
-      const previousSession = readSession(`stagehand.session.${setlistId}`);
-      const savedIndex = previousSession?.index;
-      const match = orderedSongs[savedIndex]?.id === previousSession?.songId
-        ? savedIndex : orderedSongs.findIndex(song => song.id === previousSession?.songId);
-      setCurrentIndex(Number.isInteger(match) && match >= 0 ? match : 0);
+      // Survives refresh and browser/device restart; the musician is told about any non-obvious resume.
+      const restored = restoreOnlineIndex(orderedSongs, readPosition(`stagehand.session.${setlistId}`));
+      setCurrentIndex(restored.index);
+      const notice = restoreMessage(restored.how, restored.index, orderedSongs[restored.index]);
+      if (notice) toast[notice.level](notice.text);
       setSetlist(data.setlist);
       rememberWork("setlist",data.setlist.id);
       setSongs(orderedSongs);
@@ -156,11 +152,7 @@ export default function Teleprompter() {
 
   useEffect(() => {
     if (loadedSetlistId !== setlistId || !songs[currentIndex]) return;
-    try {
-      sessionStorage.setItem(`stagehand.session.${setlistId}`, JSON.stringify({
-        songId: songs[currentIndex].id, index: currentIndex
-      }));
-    } catch { /* storage may be unavailable */ }
+    writePosition(`stagehand.session.${setlistId}`, {songId: songs[currentIndex].id, index: currentIndex});
   }, [setlistId, loadedSetlistId, currentIndex, songs]);
 
   useEffect(() => () => {

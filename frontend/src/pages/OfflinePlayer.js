@@ -1,5 +1,6 @@
 import {toggleFullscreen} from '../fullscreen.mjs';
 import {restoreOfflineIndex,offlineSessionRecord} from '../offlineSession.mjs';
+import {readPosition,writePosition} from '../performanceSession.mjs';
 import React, { useEffect, useRef, useState } from 'react';
 import {FONT_PIXELS,readStageFont,writeStageFont} from '../displayPreferences.mjs';
 import {useBandFocus} from '../components/BandFocus';
@@ -48,8 +49,8 @@ export default function OfflinePlayer() {
   const duration = durationSeconds(song?.duration) || 180;
   const autoScroll = mode!=="pdf" && song?.auto_scroll !== false;
   const songId = song?.id;
-  useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=JSON.parse(sessionStorage.getItem(`stagehand.offline.session.${id}`)||'null');const snapshot=id?readSnapshot(id):null;restored=restoreOfflineIndex(snapshot,saved);}catch{}setIndex(restored);setRestoredId(id);}, [id]);
-  useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{const entry=offlineSessionRecord(readSnapshot(id),index,songId);if(entry)sessionStorage.setItem(`stagehand.offline.session.${id}`,JSON.stringify(entry));}catch{}},[id,index,songId,restoredId]);
+  useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=readPosition(`stagehand.offline.session.${id}`);const snapshot=id?readSnapshot(id):null;restored=restoreOfflineIndex(snapshot,saved);}catch{}setIndex(restored);setRestoredId(id);}, [id]);
+  useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{const entry=offlineSessionRecord(readSnapshot(id),index,songId);if(entry)writePosition(`stagehand.offline.session.${id}`,entry);}catch{}},[id,index,songId,restoredId]);
   useEffect(() => { if (lyrics.current) lyrics.current.scrollTop = 0; }, [id, index, mode]);
   useEffect(() => {
     if (manual || !playing || !songId || !autoScroll) return;
