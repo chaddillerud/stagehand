@@ -9,7 +9,8 @@ from pathlib import Path
 from secrets import token_urlsafe
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from member_routes import (owner_authorized, token_digest, password_valid, password_hash,
-    password_matches, active_account, visible_song_ids, future, stamp, email_key, page, install_account_boundary)
+    password_matches, active_account, visible_song_ids, future, stamp, email_key, page, install_account_boundary,
+    member_schedule, recently_changed)
 
 
 class MemberSecurity(unittest.TestCase):
@@ -76,5 +77,43 @@ class MemberSecurity(unittest.TestCase):
         self.assertIn(b'&lt;script&gt;bad&lt;/script&gt;', response.body)
         self.assertIn('no-store',response.headers['cache-control'])
         self.assertIn("frame-ancestors 'none'", response.headers['content-security-policy'])
+
+class MemberSchedule(unittest.TestCase):
+    gigs = [
+        {'band_id':'du','status':'scheduled','date':'2027-01-01','title':'NYD','band_name':'Drunk Uncles','venue_name':'Bar','venue_address':'1 Main','load_in':'18:00','doors':'19:00',
+         'sets':[{'setlist_id':'shared','label':'Early','start_time':'20:00'},{'setlist_id':'secret-set','label':'Late'}]},
+        {'band_id':'other','status':'scheduled','date':'2026-12-20','title':'Other band show','sets':[{'setlist_id':'shared'}]},
+        {'band_id':'du','status':'cancelled','date':'2026-12-21','title':'Cancelled','sets':[]},
+        {'band_id':'du','status':'scheduled','date':'2026-11-01','title':'Past','sets':[]},
+        {'band_id':'du','status':'scheduled','date':'bad','title':'Malformed','sets':[]},
+    ]
+    plans = [{'band_id':'du','status':'planned','date':'2026-12-30','title':'Run-through','location':'Garage','notes':'private','song_ids':['x']},
+             {'band_id':'other','status':'planned','date':'2026-12-29','title':'Not yours'},
+             {'band_id':'du','status':'completed','date':'2026-12-28','title':'Done'}]
+
+    def test_only_own_bands_and_only_shared_sets_are_named(self):
+        shows, practice = member_schedule({'du'}, [{'id':'shared','name':'Main Set'}], self.gigs, self.plans, '2026-12-04')
+        self.assertEqual([g['title'] for g in shows], ['NYD'])
+        self.assertEqual(shows[0]['sets'], [{'id':'shared','name':'Main Set','label':'Early','start':'20:00'}])
+        self.assertNotIn('secret-set', repr(shows)); self.assertNotIn('Late', repr(shows))
+        self.assertEqual(practice, [{'date':'2026-12-30','title':'Run-through','location':'Garage'}])
+        self.assertNotIn('private', repr(practice))
+
+    def test_no_bands_or_removed_bands_see_nothing(self):
+        self.assertEqual(member_schedule(set(), [{'id':'shared','name':'Main Set'}], self.gigs, self.plans, '2026-12-04'), ([], []))
+
+    def test_show_without_shared_sets_lists_no_sets(self):
+        shows, _ = member_schedule({'du'}, [], self.gigs, [], '2026-12-04')
+        self.assertEqual(shows[0]['sets'], [])
+
+    def test_recently_changed(self):
+        now = '2026-12-04T12:00:00Z'
+        self.assertTrue(recently_changed('2026-12-01T00:00:00+00:00', now))
+        self.assertTrue(recently_changed('2026-12-04T11:00:00', now))
+        self.assertFalse(recently_changed('2026-11-01T00:00:00Z', now))
+        self.assertFalse(recently_changed('2026-12-05T00:00:00Z', now))
+        for bad in [None, '', 'yesterday', 5]:
+            self.assertFalse(recently_changed(bad, now))
+
 
 if __name__ == '__main__': unittest.main()

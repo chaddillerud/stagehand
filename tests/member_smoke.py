@@ -70,6 +70,11 @@ def main():
     variant=request('POST','/api/repertoire/variants/'+s1['id'],{'name':marker+' arrangement','band_id':a['id']},expected=201)
     request('PUT','/api/songs/'+variant['id'],{'lyrics':'arrangement-only synthetic lyrics','key':'A'})
     pdf=fixture();attach(s1['id'],pdf);attach(s2['id'],pdf);attach(variant['id'],pdf)
+    # Upcoming events: band A's show uses a shared and an unshared set; band B's show and rehearsal must stay invisible.
+    gig_a=request('POST','/api/gig-management/gigs',{'title':marker+' show A','date':'2098-12-31','band_id':a['id'],'sets':[{'setlist_id':l1['id'],'label':'Opening'},{'setlist_id':l2['id'],'label':'Hidden slot'}]},expected=201)
+    gig_b=request('POST','/api/gig-management/gigs',{'title':marker+' show B','date':'2098-12-30','band_id':b['id']},expected=201)
+    reh_a=request('POST','/api/rehearsals',{'title':marker+' rehearsal A','date':'2098-12-29','band_id':a['id'],'location':'Garage','notes':'owner-only rehearsal note','song_ids':[s1['id']]},expected=201)
+    reh_b=request('POST','/api/rehearsals',{'title':marker+' rehearsal B','date':'2098-12-29','band_id':b['id'],'song_ids':[s2['id']]},expected=201)
     try:
         form('/api/member-admin/invite',{'email':email,'grant':'missing|missing'},409,owner=True)
         body,_=form('/api/member-admin/invite',{'email':email,'grant':grant_a},200,owner=True)
@@ -84,6 +89,9 @@ def main():
         home,headers=call('GET','/members/',200,cookie=cookie)
         assert (marker+' set A').encode() in home and (marker+' set B').encode() not in home
         assert 'no-store' in headers.get('Cache-Control','')
+        for visible in [' show A',' rehearsal A']: assert (marker+visible).encode() in home, visible
+        for hidden in [' show B',' rehearsal B',' set B']: assert (marker+hidden).encode() not in home, hidden
+        assert b'Opening' in home and b'Hidden slot' not in home and b'owner-only rehearsal note' not in home
         song,_=call('GET','/members/setlist/'+l1['id']+'/song/0',200,cookie=cookie)
         assert b'shared synthetic lyrics' in song and b'private synthetic lyrics' not in song
         call('GET','/members/setlist/'+l2['id'],404,cookie=cookie)
@@ -125,6 +133,8 @@ def main():
         print('PASS: shared profile creation, invitations, token rotation, replay denial, scoped content, owner boundary, origin checks, grant changes, logout, login and revocation')
     finally:
         # Validation project is disposable; clean the legacy library records too.
+        for g in [gig_a,gig_b]: request('DELETE','/api/gig-management/gigs/'+g['id']+'?expected_updated_at='+urllib.parse.quote(g['updated_at']))
+        for r in [reh_a,reh_b]: request('DELETE','/api/rehearsals/'+r['id']+'?expected_updated_at='+urllib.parse.quote(r['updated_at']))
         for row in [l1,l2]: request('DELETE','/api/setlists/'+row['id'])
         for row in [s1,s2,variant]: request('DELETE','/api/songs/'+row['id'])
 

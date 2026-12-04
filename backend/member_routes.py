@@ -139,6 +139,39 @@ def visible_song_ids(setlists):
     return {sid for row in setlists for sid in row.get('song_ids', []) if isinstance(sid, str)}
 
 
+def member_schedule(band_ids, shared_sets, gigs, rehearsals, today, limit=10):
+    """What a member may see of upcoming events. Pure, so the authorization rules are unit-tested.
+
+    Only events of the member's own (still existing) bands. A show lists only the sets that are
+    explicitly shared with this member; unshared sets are not named or counted. Rehearsals show
+    date, title and location only; notes and song plans stay owner-only.
+    """
+    bands = set(band_ids)
+    shared = {s['id']: s for s in shared_sets}
+    dated = lambda r: isinstance(r.get('date'), str) and len(r['date']) == 10 and r['date'] >= today  # noqa: E731
+    shows = []
+    for g in sorted((g for g in gigs if g.get('band_id') in bands and g.get('status') == 'scheduled' and dated(g)), key=lambda g: (g['date'], str(g.get('title', '')))):
+        sets = [{'id': slot['setlist_id'], 'name': shared[slot['setlist_id']]['name'], 'label': slot.get('label') or f'Set {i + 1}', 'start': slot.get('start_time', '')}
+                for i, slot in enumerate(g.get('sets') or []) if slot.get('setlist_id') in shared]
+        shows.append({'date': g['date'], 'title': g.get('title', ''), 'band': g.get('band_name', ''), 'venue': g.get('venue_name', ''),
+                      'address': g.get('venue_address', ''), 'load_in': g.get('load_in', ''), 'doors': g.get('doors', ''), 'sets': sets})
+    practice = [{'date': r['date'], 'title': r.get('title', ''), 'location': r.get('location', '')}
+                for r in sorted((r for r in rehearsals if r.get('band_id') in bands and r.get('status') == 'planned' and dated(r)), key=lambda r: (r['date'], str(r.get('title', ''))))]
+    return shows[:limit], practice[:limit]
+
+
+def recently_changed(updated_at, now, days=7):
+    """True when a record changed within `days` of `now` (both ISO strings or datetimes)."""
+    try:
+        when = updated_at if isinstance(updated_at, datetime) else datetime.fromisoformat(str(updated_at).replace('Z', '+00:00'))
+        now = now if isinstance(now, datetime) else datetime.fromisoformat(str(now).replace('Z', '+00:00'))
+        when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        now = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        return timedelta(0) <= now - when <= timedelta(days=days)
+    except (TypeError, ValueError):
+        return False
+
+
 def e(value):
     return html.escape(str(value if value is not None else ''), quote=True)
 
@@ -237,9 +270,12 @@ def build_member_router(db, media_root):
     async def granted_sets(account):
         # Both membership AND explicit set shares are required. Deleting a band removes
         # all access to its associated grants, even if the setlist still exists.
-        valid_bands = {b['id'] for b in await db.stagehand_bands.find({'id':{'$in':account.get('band_ids',[])}},{'_id':0,'id':1}).to_list(length=MAX_GRANTS)}
+        valid_bands = await member_bands(account)
         ids = list(dict.fromkeys(g['setlist_id'] for g in account.get('grants',[]) if g.get('band_id') in valid_bands))
-        return await db.setlists.find({'id':{'$in':ids}},{'_id':0,'id':1,'name':1,'song_ids':1,'band':1}).to_list(length=MAX_GRANTS)
+        return await db.setlists.find({'id':{'$in':ids}},{'_id':0,'id':1,'name':1,'song_ids':1,'band':1,'updated_at':1}).to_list(length=MAX_GRANTS)
+
+    async def member_bands(account):
+        return {b['id'] for b in await db.stagehand_bands.find({'id':{'$in':account.get('band_ids',[])}},{'_id':0,'id':1}).to_list(length=MAX_GRANTS)}
 
     async def scoped_song(request, song_id, setlist_id=None):
         account = await require_member(request)
@@ -248,7 +284,7 @@ def build_member_router(db, media_root):
             sets = [s for s in sets if s['id'] == setlist_id]
         if song_id not in visible_song_ids(sets):
             raise HTTPException(404, 'Song not found.')
-        row = await db.songs.find_one({'id':song_id},{'_id':0,'id':1,'name':1,'artist':1,'key':1,'tempo':1,'duration':1,'capo':1,'tuning':1,'lyrics':1,'chord_chart':1,'chart_key':1,'tab_text':1,'audio_file':1,'score_file':1,'score_pages':1})
+        row = await db.songs.find_one({'id':song_id},{'_id':0,'id':1,'name':1,'artist':1,'key':1,'tempo':1,'duration':1,'capo':1,'tuning':1,'lyrics':1,'chord_chart':1,'chart_key':1,'tab_text':1,'audio_file':1,'score_file':1,'score_pages':1,'updated_at':1})
         if not row:
             raise HTTPException(404, 'Song not found.')
         return row, sets
@@ -498,8 +534,30 @@ def build_member_router(db, media_root):
         body = f'<div class="row"><p class="grow break">{e(account["_id"])} · Member<br><span class="muted">{e(" · ".join(b["name"] for b in bands))}</span></p><form method="post" action="/members/logout"><button>Sign out</button></form></div><section><h2>Shared setlists</h2>'
         if not sets:
             body += '<p>No setlists are currently shared with you. Contact your band owner.</p>'
+        now = utcnow()
         for row in sorted(sets,key=lambda r:r['name'].casefold()):
-            body += f'<p><a href="/members/setlist/{path_id(row["id"])}">{e(row["name"])}</a> <small>· {len(row.get("song_ids",[]))} songs</small></p>'
+            fresh = ' · <strong>Updated recently</strong>' if recently_changed(row.get('updated_at'), now) else ''
+            body += f'<p><a href="/members/setlist/{path_id(row["id"])}">{e(row["name"])}</a> <small>· {len(row.get("song_ids",[]))} songs{fresh}</small></p>'
+        body += '</section>'
+        # Server-side scope: own bands only; only explicitly shared sets are named.
+        bands_ok = await member_bands(account)
+        today = (now - timedelta(hours=12)).date().isoformat()
+        gigs = await db.stagehand_gigs.find({'band_id':{'$in':list(bands_ok)},'status':'scheduled','date':{'$gte':today}},{'_id':0}).to_list(length=200) if bands_ok else []
+        plans = await db.stagehand_rehearsals.find({'band_id':{'$in':list(bands_ok)},'status':'planned','date':{'$gte':today}},{'_id':0,'date':1,'title':1,'location':1,'band_id':1,'status':1}).to_list(length=200) if bands_ok else []
+        shows, practice = member_schedule(bands_ok, sets, gigs, plans, today)
+        body += '<section><h2>Upcoming shows</h2>'
+        if not shows:
+            body += '<p class="muted">No upcoming shows.</p>'
+        for g in shows:
+            times = ' · '.join(x for x in [g['load_in'] and 'Load-in '+g['load_in'], g['doors'] and 'Doors '+g['doors']] if x)
+            body += f'<div class="row"><p class="grow break"><strong>{e(g["date"])} · {e(g["title"])}</strong><br><span class="muted">{e(" · ".join(x for x in [g["band"], g["venue"], g["address"]] if x))}{"<br>"+e(times) if times else ""}</span></p></div>'
+            if g['sets']:
+                body += '<ul>' + ''.join(f'<li>{e(s["label"])}{" · "+e(s["start"]) if s["start"] else ""}: <a href="/members/setlist/{path_id(s["id"])}">{e(s["name"])}</a></li>' for s in g['sets']) + '</ul>'
+        body += '</section><section><h2>Upcoming rehearsals</h2>'
+        if not practice:
+            body += '<p class="muted">No upcoming rehearsals.</p>'
+        for r in practice:
+            body += f'<p><strong>{e(r["date"])}</strong> · {e(r["title"])}{" · "+e(r["location"]) if r["location"] else ""}</p>'
         return page('Your music',body+'</section><p class="muted">Online, read-only member workspace. Do not share the owner login.</p>')
 
     @router.get('/members/setlist/{setlist_id}', response_class=HTMLResponse)
@@ -509,13 +567,15 @@ def build_member_router(db, media_root):
         if not row:
             raise HTTPException(404,'Setlist not found.')
         ids = row.get('song_ids',[])
-        songs = await db.songs.find({'id':{'$in':list(dict.fromkeys(ids))}},{'_id':0,'id':1,'name':1,'artist':1,'key':1}).to_list(length=len(ids) or 1)
+        songs = await db.songs.find({'id':{'$in':list(dict.fromkeys(ids))}},{'_id':0,'id':1,'name':1,'artist':1,'key':1,'updated_at':1}).to_list(length=len(ids) or 1)
         by_id = {s['id']:s for s in songs}
-        body = '<ol>'
+        now = utcnow()
+        body = '<p class="muted">Updated recently = changed in the last 7 days. Review before rehearsal.</p><ol>'
         for i,sid in enumerate(ids):
             s = by_id.get(sid)
             if s:
-                body += f'<li><a href="/members/setlist/{path_id(setlist_id)}/song/{i}">{e(s["name"])}</a> <small>{e(s.get("artist",""))} · {e(s.get("key",""))}</small></li>'
+                fresh = ' · <strong>Updated recently</strong>' if recently_changed(s.get('updated_at'), now) else ''
+                body += f'<li><a href="/members/setlist/{path_id(setlist_id)}/song/{i}">{e(s["name"])}</a> <small>{e(s.get("artist",""))} · {e(s.get("key",""))}{fresh}</small></li>'
             else:
                 body += '<li class="muted">Song unavailable</li>'
         return page(row['name'],body+'</ol>')
@@ -529,7 +589,8 @@ def build_member_router(db, media_root):
             raise HTTPException(404,'Song not found.')
         s,_ = await scoped_song(request,ids[index],setlist_id)
         base = '/members/setlist/'+path_id(setlist_id)+'/song/'
-        body = f'<p class="muted">{e(s.get("artist"))} · {index+1}/{len(ids)} · {e(s.get("key"))} · {e(s.get("tempo"))} BPM · Capo {e(s.get("capo") or "—")} · {e(s.get("tuning"))}</p><div class="row"><a class="button" href="/members/setlist/{path_id(setlist_id)}">Set order</a>'
+        fresh = '<p><strong>Updated recently</strong> — this song changed in the last 7 days.</p>' if recently_changed(s.get('updated_at'), utcnow()) else ''
+        body = fresh + f'<p class="muted">{e(s.get("artist"))} · {index+1}/{len(ids)} · {e(s.get("key"))} · {e(s.get("tempo"))} BPM · Capo {e(s.get("capo") or "—")} · {e(s.get("tuning"))}</p><div class="row"><a class="button" href="/members/setlist/{path_id(setlist_id)}">Set order</a>'
         if index: body += f'<a class="button" href="{base}{index-1}">Previous</a>'
         if index+1<len(ids): body += f'<a class="button primary" href="{base}{index+1}">Next</a>'
         body += '</div>'
