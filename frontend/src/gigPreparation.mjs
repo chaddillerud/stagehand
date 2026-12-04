@@ -1,6 +1,7 @@
 import {estimateSet} from './gigs.mjs';
 import {profileFor,sameBand,snapshotMatches} from './bandScope.mjs';
 import {readinessHistory} from './rehearsals.mjs';
+import {arrangementChoices} from './arrangements.mjs';
 
 export const upcomingGigs=(gigs,today,bandId='')=>gigs.filter(g=>g.status==='scheduled'&&/^\d{4}-\d{2}-\d{2}$/.test(g.date||'')&&g.date>=today&&(!bandId||g.band_id===bandId)).sort((a,b)=>a.date.localeCompare(b.date)||String(a.title).localeCompare(String(b.title))||String(a.id).localeCompare(String(b.id)));
 export const hasText=s=>['lyrics','chord_chart','tab_text'].some(k=>typeof s?.[k]==='string'&&s[k].trim());
@@ -44,6 +45,9 @@ export function buildPreparation({gig,songs=[],setlists=[],rehearsals=[],snapsho
       if(p?.preferred_key&& !sameBand(p.preferred_key,song.key))flags.push('Band key differs — verify arrangement');
       if(p?.status==='inactive')flags.push('Inactive repertoire song');
       if(p?.status==='learning')flags.push('Learning');
+      // Uses the shared arrangement resolver: a set holding another band's version while this band has its own.
+      if(gig.band_id){const band={id:gig.band_id,name:gig.band_name||''};const choices=arrangementChoices(song,songs,band);const self=choices.find(c=>c.song.id===song.id);
+        if(self&&!self.assigned&&choices.some(c=>c.song.id!==song.id&&c.assigned&&!c.inactive))flags.push('Another arrangement is assigned to this band');}
       ordered.set(song.id,{song,readiness,practice,flags,plays:1});
     }
     return {slot,index:i,list,rows,missing,estimate,offline:offlineStatus(list,rows,bySnapshot.get(slot.setlist_id),gig)};
@@ -53,6 +57,22 @@ export function buildPreparation({gig,songs=[],setlists=[],rehearsals=[],snapsho
   const sessions=rehearsals.filter(r=>r.gig_id===gig.id&&r.band_id===(gig.band_id||'')&&r.status==='planned'&&r.date>=today&&r.date<=gig.date).sort((a,b)=>a.date.localeCompare(b.date));
   const warnings=[];if(!gig.band_id)warnings.push('Band not assigned');if(!gig.venue_id)warnings.push('Venue not assigned');if(!gig.load_in)warnings.push('Load-in time not recorded');if(!gig.doors)warnings.push('Doors time not recorded');if(!sets.length)warnings.push('No setlists assigned');if(missingSlots)warnings.push(`${missingSlots} missing setlist reference(s)`);if(missingRefs)warnings.push(`${missingRefs} missing song reference(s)`);if(sets.some(s=>s.list&&!s.rows.length))warnings.push('One or more sets are empty');if(sets.some(s=>!s.slot.start_time))warnings.push('One or more set start times are missing');
   return {sets,unique,sessions,warnings,total,unknown,missingSlots,missingRefs,ready:unique.filter(r=>r.readiness==='gig-ready').length,missingMaterials:unique.filter(r=>r.flags.includes('No display material')).length};
+}
+// One-line answers for the top of show preparation. "Content prepared" (data) is kept separate
+// from "device verified" (a person tested the actual performance device), which data cannot prove.
+export function readinessSummary(report,checks={}){
+  const flagged=flag=>report.unique.filter(r=>r.flags.includes(flag)).length;
+  const sets=report.sets.filter(s=>s.list),current=sets.filter(s=>s.offline==='matches').length;
+  const wrongArrangement=flagged('Another arrangement is assigned to this band'),keyReview=flagged('Band key differs — verify arrangement');
+  const plan=report.warnings.length?{state:'warn',detail:report.warnings.join(' · ')}:{state:'ok',detail:'Band, venue, times and sets recorded'};
+  const material=report.missingMaterials||wrongArrangement||keyReview
+    ?{state:'warn',detail:[report.missingMaterials&&`${report.missingMaterials} without display material`,wrongArrangement&&`${wrongArrangement} using another band's arrangement`,keyReview&&`${keyReview} key to verify`].filter(Boolean).join(' · ')}
+    :{state:report.unique.length?'ok':'todo',detail:report.unique.length?'Every song has display material and the band\'s arrangement':'No songs yet'};
+  const rehearsal=report.unique.length&&report.ready===report.unique.length?{state:'ok',detail:'All songs rated gig-ready'}:{state:'todo',detail:`${report.ready} of ${report.unique.length} rated gig-ready`};
+  const offline=sets.length&&current===sets.length?{state:'ok',detail:`All ${sets.length} set(s) saved and current on this device`}:{state:'todo',detail:`${current} of ${sets.length} set(s) saved and current on this device`};
+  const device=checks.offline&&offline.state==='ok'?{state:'ok',detail:'Tested with Wi-Fi off (manual confirmation)'}:{state:'todo',detail:offline.state==='ok'?'Open every set with Wi-Fi off on the performance device, then tick the checklist':'Prepare current offline copies first'};
+  const backup=checks.backup?{state:'ok',detail:'Printed or emergency sheets packed'}:{state:'todo',detail:'Print the sets and pack them'};
+  return [['plan','Show plan',plan],['material','Songs and arrangements',material],['rehearsal','Rehearsal',rehearsal],['offline','Offline content',offline],['device','Device verified',device],['backup','Backup material',backup]].map(([key,label,v])=>({key,label,...v}));
 }
 export const checklistItems=[['gear','Pack monitor / tablet, pedal, cables and power'],['power','Verify display, charger and screen visibility'],['pedal','Test pedal navigation and scroll controls'],['offline','Open every prepared set with Wi-Fi disabled'],['backup','Pack printed or emergency lyric sheets'],['venue','Confirm venue, load-in, soundcheck and set times']];
 export const checklistKey=id=>'stagehand.gig-prep.v1.'+id;

@@ -145,3 +145,36 @@ test('corrupt or denied storage is safe',()=>{
   assert.deepEqual(checklistState('g1',{},{getItem:()=>'[1,2]'}).checks.gear,false);
   assert.equal(writeChecklist('g1',all,{setItem:()=>{throw Error('denied');}},{}),false);
 });
+
+// ---- Show preparation workspace ----
+import {readinessSummary} from '../src/gigPreparation.mjs';
+test('flags a set holding another band\'s arrangement when this band has its own',()=>{
+  const wrong={...duList,song_ids:['fc-arr','o']};
+  const r=prep(duGig,[wrong],[]);
+  assert(r.unique.find(x=>x.song.id==='fc-arr').flags.includes('Another arrangement is assigned to this band'));
+  // The band's own arrangement, a song with no alternatives, and unassigned gigs are not flagged.
+  assert(!prep(duGig,[duList],[]).unique.some(x=>x.flags.includes('Another arrangement is assigned to this band')));
+  assert(!prep({...duGig,band_id:'',band_name:''},[wrong],[]).unique.some(x=>x.flags.includes('Another arrangement is assigned to this band')));
+  // An inactive own arrangement does not count as an alternative.
+  const inactive=songs.map(s=>s.id==='du-arr'?{...s,band_repertoire:{du:{status:'inactive'}}}:s);
+  assert(!prep(duGig,[wrong],[],inactive).unique.find(x=>x.song.id==='fc-arr').flags.includes('Another arrangement is assigned to this band'));
+});
+test('summary separates prepared content from a verified device',()=>{
+  const ready=songs.map(s=>({...s,readiness:'gig-ready',band_repertoire:{du:{readiness:'gig-ready'}}}));
+  const r=prep(duGig,[duList],[prepared(duList,['du'])],ready);
+  const by=(rows)=>Object.fromEntries(rows.map(x=>[x.key,x.state]));
+  assert.deepEqual(by(readinessSummary(r,{})),{plan:'ok',material:'ok',rehearsal:'ok',offline:'ok',device:'todo',backup:'todo'});
+  assert.deepEqual(by(readinessSummary(r,{offline:true,backup:true})),{plan:'ok',material:'ok',rehearsal:'ok',offline:'ok',device:'ok',backup:'ok'});
+  // A manual tick cannot mark the device verified while content is stale.
+  const stale=prep(duGig,[duList],[],ready);
+  const s=readinessSummary(stale,{offline:true});
+  assert.equal(s.find(x=>x.key==='offline').state,'todo');assert.equal(s.find(x=>x.key==='device').state,'todo');
+  assert.match(s.find(x=>x.key==='device').detail,/Prepare current offline copies/);
+});
+test('summary reports wrong arrangements, missing material and plan gaps',()=>{
+  const bare={id:'n',name:'Nothing'};
+  const r=prep({...duGig,venue_id:''},[{...duList,song_ids:['fc-arr','n']}],[],[...songs,bare]);
+  const s=Object.fromEntries(readinessSummary(r,{}).map(x=>[x.key,x]));
+  assert.equal(s.plan.state,'warn');assert.match(s.plan.detail,/Venue not assigned/);
+  assert.equal(s.material.state,'warn');assert.match(s.material.detail,/1 without display material/);assert.match(s.material.detail,/another band's arrangement/);
+});
