@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {prepareOfflineSet} from "../offlineScores.mjs";
 import {shellReady,performanceSnapshotSource} from "../offlineShell.mjs";
 import {readPosition,writePosition,restoreOnlineIndex,restoreMessage} from "../performanceSession.mjs";
+import ConnectionBadge from "../components/ConnectionBadge";
 import {useBandFocus} from "../components/BandFocus";
 import ChordChart from "../components/ChordChart";
 import TabView from "../components/TabView";
@@ -1086,6 +1087,7 @@ export default function Teleprompter() {
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
+      <ConnectionBadge setlistId={setlistId} setlist={setlist} songs={songs}/>
       {/* Pulsating BPM Ring - only when click track is on and playing */}
       {clickTrackEnabled && isPlaying && currentSong?.tempo && (
         <div
