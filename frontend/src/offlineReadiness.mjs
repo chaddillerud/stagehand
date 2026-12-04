@@ -6,11 +6,13 @@ export async function verifyOffline(snapshot,{cacheStorage=globalThis.caches,ori
   if(!cacheStorage||!origin)return {ok:false,issues:['Cache storage unavailable'],pages};
   try{
     if(!controller||new URL(controller.scriptURL,origin).href!==new URL('/stagehand-sw.js',origin).href)issues.push('Offline service worker is not controlling this page');
-    const names=(await cacheStorage.keys()).filter(n=>n.startsWith('stagehand-shell-'));
-    if(names.length!==1)issues.push('Offline shell missing or ambiguous');
+    // Ignore empty shell caches (v2.0.6 could leave one behind); they never serve the offline route.
+    const shells=[];
+    for(const n of (await cacheStorage.keys()).filter(n=>n.startsWith('stagehand-shell-'))){const c=await cacheStorage.open(n);const r=await c.match('/index.html');if(r)shells.push({cache:c,response:r});}
+    if(shells.length!==1)issues.push(shells.length?'Offline shell ambiguous — an app update is pending. Close every Stagehand tab, reopen while connected, then check again.':'Offline shell missing or ambiguous');
     else {
-      const shell=await cacheStorage.open(names[0]);
-      const response=await shell.match('/index.html');
+      const shell=shells[0].cache;
+      const response=shells[0].response;
       if(!response?.ok||!response.headers.get('content-type')?.includes('text/html'))issues.push('Offline HTML missing');
       else {
         const html=await response.text();
