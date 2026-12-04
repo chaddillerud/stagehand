@@ -102,7 +102,9 @@ export default function Dashboard() {
       setSongs([...songs, response.data]);
       setAudioFile(null);
       setShowAudioSongModal(false);
-      toast.success(response.data.chord_chart ? "Song created with lyrics and draft chords. Verify the chords by ear." : "Song created from audio! Opening editor...");
+      const created = response.data;
+      if (!(created.lyrics || '').trim()) toast.warning(created.chord_chart ? "Song created with draft chords only: lyrics could not be transcribed, so chords are not over the words." : "Song created, but lyrics could not be transcribed.");
+      else toast.success(created.chord_chart ? "Song created with lyrics and draft chords. Verify the chords by ear." : "Song created from audio! Opening editor...");
       
       // Navigate to edit the new song
       navigate(`/song/${response.data.id}`);

@@ -279,6 +279,7 @@ async def import_song(file: UploadFile = File(...)):
     return await create_song(song_data)
 
 
+NO_LYRICS_NOTE = "Lyrics could not be transcribed, so chords are not placed over words. Lyric transcription needs the OPENAI_API_KEY server secret."
 DRAFT_CHORD_NOTE = "Chords, key and tempo were auto-detected from the recording as a draft. Verify by ear before performing."
 
 whisper_timings = chord_detect.whisper_timings
@@ -356,7 +357,7 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         chart = chord_detect.chordpro(analysis, words, lines)
         if chart:
             detected['chord_chart'] = chart[:100000]
-            detected['notes'] = DRAFT_CHORD_NOTE
+            detected['notes'] = DRAFT_CHORD_NOTE if transcribed_lyrics else DRAFT_CHORD_NOTE + " " + NO_LYRICS_NOTE
         if analysis.key:
             detected['key'] = analysis.key
             detected['chart_key'] = analysis.key
