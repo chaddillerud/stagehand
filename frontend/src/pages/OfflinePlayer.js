@@ -1,4 +1,7 @@
+import {toggleFullscreen} from '../fullscreen.mjs';
+import {restoreOfflineIndex,offlineSessionRecord} from '../offlineSession.mjs';
 import React, { useEffect, useRef, useState } from 'react';
+import {FONT_PIXELS,readStageFont,writeStageFont} from '../displayPreferences.mjs';
 import {useBandFocus} from '../components/BandFocus';
 import {snapshotMatches} from '../bandScope.mjs';
 import { Link, useParams } from 'react-router-dom';
@@ -13,6 +16,8 @@ import buildInfo from '../buildInfo.json';
 import usePedalControls from '../components/usePedalControls';
 import PedalSettings from '../components/PedalSettings';
 import {isScroll,scrollElement} from '../pedals.mjs';
+import {scrollFrameSeconds} from '../scrollTiming.mjs';
+import {offlineScrollStep} from '../offlineScroll.mjs';
 
 export default function OfflinePlayer() {
   const focus=useBandFocus();
@@ -23,7 +28,8 @@ export default function OfflinePlayer() {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [font, setFont] = useState(36);
+  const [fontSize, setFontSize] = useState(readStageFont);
+  const font = FONT_PIXELS[fontSize];
   const [locked, setLocked] = useState(false);
   const [pedalsOpen,setPedalsOpen]=useState(false);
   const [manual,setManual]=useState(false);
@@ -42,8 +48,8 @@ export default function OfflinePlayer() {
   const duration = durationSeconds(song?.duration) || 180;
   const autoScroll = mode!=="pdf" && song?.auto_scroll !== false;
   const songId = song?.id;
-  useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=JSON.parse(sessionStorage.getItem(`stagehand.offline.session.${id}`)||'null');const snapshot=id?readSnapshot(id):null;if(snapshot?.songs[saved?.index]?.id===saved?.songId&&Number.isInteger(saved.index))restored=saved.index;}catch{}setIndex(restored);setRestoredId(id);}, [id]);
-  useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{sessionStorage.setItem(`stagehand.offline.session.${id}`,JSON.stringify({index,songId}));}catch{}},[id,index,songId,restoredId]);
+  useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=JSON.parse(sessionStorage.getItem(`stagehand.offline.session.${id}`)||'null');const snapshot=id?readSnapshot(id):null;restored=restoreOfflineIndex(snapshot,saved);}catch{}setIndex(restored);setRestoredId(id);}, [id]);
+  useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{const entry=offlineSessionRecord(readSnapshot(id),index,songId);if(entry)sessionStorage.setItem(`stagehand.offline.session.${id}`,JSON.stringify(entry));}catch{}},[id,index,songId,restoredId]);
   useEffect(() => { if (lyrics.current) lyrics.current.scrollTop = 0; }, [id, index, mode]);
   useEffect(() => {
     if (manual || !playing || !songId || !autoScroll) return;
@@ -51,9 +57,9 @@ export default function OfflinePlayer() {
     const tick = now => {
       const el = lyrics.current;
       if (el && last !== undefined) {
-        fractional += Math.max(0, el.scrollHeight - el.clientHeight) / duration * speed * Math.min(now-last, 100) / 1000;
-        const whole = Math.floor(fractional);
-        if (whole) { el.scrollTop += whole; fractional -= whole; }
+        const step = offlineScrollStep(fractional, el.scrollHeight - el.clientHeight, duration, speed, scrollFrameSeconds(last, now, document.visibilityState));
+        fractional = step.remainder;
+        if (step.pixels) el.scrollTop += step.pixels;
       }
       last = now;
       frame = requestAnimationFrame(tick);
@@ -95,11 +101,11 @@ export default function OfflinePlayer() {
   return <main data-stagehand-performance={locked?"true":"false"} className="stagehand-player bg-black text-white flex flex-col overflow-hidden">
     <header className="p-3 border-b border-zinc-700 flex flex-wrap gap-3 items-center">
       {!locked && <Link to="/offline" className="text-yellow-400">Saved setlists</Link>}
-      <span className="text-amber-400">OFFLINE COPY · {index+1}/{count}</span>
-      <button className={button} onClick={()=>{setLocked(v=>!v);setPedalsOpen(false);}}>{locked?'Unlock':'Lock controls'}</button>
+      <span className="text-amber-400">OFFLINE COPY · {record.name} · {index+1}/{count}</span>
+      <button className={button} onClick={()=>{setLocked(v=>!v);setPedalsOpen(false);}}>{locked?'Unlock':'Lock stage controls'}</button>
       {!locked&&<><button className={button} onClick={()=>setPedalsOpen(v=>!v)}>Pedals</button><button className={button} onClick={()=>setManual(v=>!v)}>{manual?'Resume auto-scroll':'Manual scroll'}</button></>}
       {manual&&<span className="text-amber-400">MANUAL</span>}
-      {!locked && <button className={button} onClick={()=>document.fullscreenElement?document.exitFullscreen?.().catch(()=>{}):document.documentElement.requestFullscreen?.().catch(()=>{})}>Fullscreen</button>}
+      {!locked && <button className={button} onClick={async()=>{if(!await toggleFullscreen())window.alert('Fullscreen unavailable. You can continue in the current view.');}}>Fullscreen</button>}
     </header>
     {pedalsOpen&&!locked&&<div className="fixed inset-0 z-50 bg-black/80 flex justify-center items-center p-4"><div role="dialog" aria-label="Pedal settings" className="bg-zinc-900 p-3 rounded max-h-[85vh] overflow-auto w-full max-w-md"><button className={button} onClick={()=>setPedalsOpen(false)}>Close settings</button><PedalSettings pedal={pedal}/></div></div>}
     <div className="p-3 border-b border-zinc-700"><h1 className="text-3xl font-bold">{song.name}</h1><p className="text-zinc-300">{[chartVisible ? `Chart key: ${chartTarget||'unspecified'}` : song.key && `Key: ${song.key}`,song.tempo && `BPM: ${song.tempo}`,song.duration].filter(Boolean).join(' · ')}</p>{song.notes && <p className="text-amber-300 whitespace-pre-wrap">{song.notes}</p>}</div>
@@ -110,7 +116,7 @@ export default function OfflinePlayer() {
         <button className={button} disabled={index===0} onClick={()=>setIndex(i=>i-1)}>Previous</button>
         <button className={button} disabled={mode==='pdf'} onClick={()=>setPlaying(p=>!p)}>{mode==='pdf'?'Pedal scroll':playing?'Pause':'Scroll'}</button>
         <button className={button} disabled={index===count-1} onClick={()=>setIndex(i=>i+1)}>Next</button>
-        {!locked && <><label>Display <select className="bg-zinc-900 border border-zinc-700 p-2" value={displayOverride} disabled={playing&&mode!=="pdf"} onChange={e=>{setPlaying(false);setDisplayOverride(e.target.value);if(lyrics.current)lyrics.current.scrollTop=0;}}><option value="song">Song preference</option>{DISPLAY_OPTIONS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><label>Speed <input type="range" min="0.5" max="3" step="0.1" value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></label><label>Font <input type="range" min="22" max="72" value={font} onChange={e=>setFont(Number(e.target.value))}/></label></>}
+        {!locked && <><label>Display <select className="bg-zinc-900 border border-zinc-700 p-2" value={displayOverride} disabled={playing&&mode!=="pdf"} onChange={e=>{setPlaying(false);setDisplayOverride(e.target.value);if(lyrics.current)lyrics.current.scrollTop=0;}}><option value="song">Song preference</option>{DISPLAY_OPTIONS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><label>Speed <input type="range" min="0.5" max="3" step="0.1" value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></label><label>Font <select className="bg-zinc-900 border border-zinc-700 p-2" value={fontSize} onChange={e=>{setFontSize(e.target.value);writeStageFont(e.target.value);}}>{Object.keys(FONT_PIXELS).map(v=><option key={v} value={v}>{v}</option>)}</select></label></>}
       </div>}
     </footer>
   </main>;

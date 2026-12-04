@@ -16,7 +16,7 @@ export function readSnapshot(id, target) {
   try {
     target = target || storage();
     const r = JSON.parse(target.getItem(PREFIX + id) || 'null');
-    return r?.version === 1 && r.id === id && Array.isArray(r.songs) && r.songs.length ? r : null;
+    return r?.version === 1 && r.id === id && Array.isArray(r.songs) && r.songs.length && r.songs.every(song => song && typeof song === 'object' && !Array.isArray(song) && typeof song.id === 'string' && song.id.length) && (!Object.prototype.hasOwnProperty.call(r, 'savedAt') || (typeof r.savedAt === 'string' && Number.isFinite(Date.parse(r.savedAt)))) ? r : null;
   } catch { return null; }
 }
 export function listSnapshots(target = storage()) {
@@ -28,7 +28,7 @@ export function listSnapshots(target = storage()) {
       if (record) records.push(record);
     }
   }
-  return records.sort((a,b) => b.savedAt.localeCompare(a.savedAt));
+  return records.sort((a,b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
 }
 export function deleteSnapshot(id, target = storage()) { target.removeItem(PREFIX + id); }
 export function durationSeconds(value) {

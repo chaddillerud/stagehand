@@ -1,3 +1,4 @@
+import {toggleFullscreen} from '../fullscreen.mjs';
 import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import {rememberWork} from "../home.mjs";
@@ -1389,7 +1390,7 @@ export default function Teleprompter() {
             <label className="block text-sm">Margins<select value={stageMargin} disabled={isPlaying||isCountingIn||editMode||scrollPaused} className="block w-full bg-zinc-900 border border-zinc-600 p-2" onChange={e=>setStageMargin(Number(e.target.value))}>{[12,24,48,72].map(n=><option key={n} value={n}>{n}px</option>)}</select></label>
             <button className="border p-2 rounded text-sm" onClick={()=>setManualMode(v=>!v)}>{manualMode?'Resume auto-scroll':'Emergency manual scroll'}</button>
             <button className="border p-2 rounded text-sm ml-1" disabled={editMode} onClick={enterStage}>Stage view</button>
-            <button className="border p-2 rounded text-sm" onClick={()=>{const promise=document.fullscreenElement?document.exitFullscreen?.():document.documentElement.requestFullscreen?.();promise?.catch(()=>toast.error('Fullscreen unavailable'));}}>Toggle fullscreen</button>
+            <button className="border p-2 rounded text-sm" onClick={async()=>{if(!await toggleFullscreen())toast.error('Fullscreen unavailable');}}>Toggle fullscreen</button>
             <p className="text-xs">Stagehand v{buildInfo.version} · {(process.env.REACT_APP_BUILD_SHA||'unknown').slice(0,7)}</p>
           </section>
 
