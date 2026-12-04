@@ -3,10 +3,11 @@ import {useLocation} from 'react-router-dom';
 import {BandSelector,useBandFocus} from './BandFocus';
 import axios from 'axios';
 import info from '../buildInfo.json';
-import {chooseSetlist,workspaceFor} from '../workspaceNav.mjs';
+import {chooseSetlist,workspaceFor,NAV_ENTRIES} from '../workspaceNav.mjs';
 const API=`${process.env.REACT_APP_BACKEND_URL||''}/api`;
 const linkClass='rounded px-3 py-2 text-sm whitespace-nowrap hover:bg-zinc-800';
-const entries=[['/','Home'],['/songs','Songs'],['/repertoire','Repertoire'],['/gigs','Gigs'],['/rehearsals','Rehearsals'],['/music-import','Import'],['/offline','Offline'],['/backup','Settings']];
+const setlistAt=NAV_ENTRIES.findIndex(([path])=>path==='/setlist');
+const before=NAV_ENTRIES.slice(0,setlistAt),after=NAV_ENTRIES.slice(setlistAt+1);
 const storageKey='stagehand.last-setlist';
 export default function WorkspaceNav(){
   const {pathname}=useLocation();
@@ -47,7 +48,7 @@ export default function WorkspaceNav(){
       <BandSelector/><span className="text-xs text-zinc-500 mr-auto">v{info.version}</span>
       <button type="button" className="md:hidden rounded border border-zinc-700 px-3 py-2 text-sm" aria-expanded={expanded} aria-controls="stagehand-nav-links" onClick={()=>{setExpanded(v=>!v);if(dropdown.current)dropdown.current.open=false;}}>Menu</button>
       <div id="stagehand-nav-links" className={`${expanded?'flex':'hidden'} md:flex w-full md:w-auto flex-wrap items-center gap-1`}>
-        {entries.slice(0,3).map(link)}
+        {before.map(link)}
         <details ref={dropdown} className="md:relative" onToggle={e=>{if(e.currentTarget.open)refresh();}}>
           <summary className={linkClass+' cursor-pointer list-none '+(active==='/setlist'?'text-amber-300 bg-zinc-800':'text-zinc-300')}>Setlists ▾</summary>
           <div className="absolute left-3 md:left-0 top-full mt-2 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-zinc-700 bg-zinc-950 p-3 shadow-xl space-y-3">
@@ -63,7 +64,7 @@ export default function WorkspaceNav(){
             </div>)}</div>}
           </div>
         </details>
-        {entries.slice(3).map(link)}
+        {after.map(link)}
       </div>
     </div>
   </nav>;

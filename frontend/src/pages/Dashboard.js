@@ -246,9 +246,10 @@ export default function Dashboard() {
                 data-testid="import-song-btn"
                 onClick={() => navigate("/music-import")}
                 title="Import music (PDF, text, ChordPro and audio)"
-                className="btn-secondary rounded-lg p-2.5 transition-colors"
+                className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm transition-colors"
               >
                 <Upload size={18} strokeWidth={1.5} />
+                Import
               </button>
               <button
                 data-testid="create-song-from-audio-btn"

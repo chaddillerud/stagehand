@@ -1,6 +1,9 @@
 import {toggleFullscreen} from '../fullscreen.mjs';
 import {restoreOfflineIndex,offlineSessionRecord} from '../offlineSession.mjs';
 import {readPosition,writePosition} from '../performanceSession.mjs';
+import {nextShow,orderSavedCopies} from '../performLaunch.mjs';
+import {localDay} from '../gigs.mjs';
+import axios from 'axios';
 import React, { useEffect, useRef, useState } from 'react';
 import {FONT_PIXELS,readStageFont,writeStageFont} from '../displayPreferences.mjs';
 import {useBandFocus} from '../components/BandFocus';
@@ -86,15 +89,36 @@ export default function OfflinePlayer() {
     acquire(); document.addEventListener('visibilitychange',acquire);
     return ()=>{disposed=true;document.removeEventListener('visibilitychange',acquire);if(lock && !lock.released) lock.release().catch(()=>{});};
   },[id]);
+  // Perform launcher: live show data when reachable; never required.
+  const [show,setShow]=useState({state:'loading',next:null});
+  useEffect(()=>{
+    if(id&&record)return;
+    const c=new AbortController();setShow(s=>({...s,state:'loading'}));
+    const get=p=>axios.get(`${process.env.REACT_APP_BACKEND_URL||''}/api${p}`,{signal:c.signal,timeout:6000}).then(r=>r.data);
+    Promise.all([get('/gig-management'),get('/setlists')]).then(([w,setlists])=>{if(!c.signal.aborted)setShow({state:'online',next:nextShow({gigs:w.gigs||[],setlists,snapshots:records,today:localDay(),bandId:focus.id})});})
+      .catch(()=>{if(!c.signal.aborted)setShow({state:'offline',next:null});});
+    return()=>c.abort();
+  },[id,record,records,focus.id]);
   const button='border border-zinc-600 rounded px-4 py-3 text-white bg-zinc-900';
-  if (!id || !song) return <main className="min-h-screen bg-black text-white p-5">
-    <h1 className="text-3xl font-bold mb-3">Stagehand Offline <span className="text-sm font-mono text-zinc-400">v{buildInfo.version} · {(process.env.REACT_APP_BUILD_SHA||'unknown').slice(0,7)} (local build)</span></h1>
-    <p className="text-zinc-300 mb-4">Saved lyrics, notes, chord charts and tabs stay on this device. Older snapshots need to be prepared again to include tabs. Prepared original PDF pages are available offline if downloaded successfully. Audio and editing require the online application. Missing PDF pages can be replaced by the saved text display. Anyone with access to this browser profile may read saved setlists.</p>
-    <Link className="text-yellow-400 underline" to="/">Online dashboard</Link>
-    {id && <p className="mt-4">This setlist is not saved on this device.</p>}
-    {records.length===0 && <p className="mt-5">No saved setlists. Open a setlist in the online teleprompter and choose Prepare offline.</p>}
+  if (!id || !song) return <main className="min-h-screen bg-black text-white p-5 max-w-5xl mx-auto">
+    <h1 className="text-3xl font-bold mb-1">Perform <span className="text-sm font-mono text-zinc-400">v{buildInfo.version} · {(process.env.REACT_APP_BUILD_SHA||'unknown').slice(0,7)}</span></h1>
+    <p className={'text-sm mb-4 '+(show.state==='offline'?'text-amber-300':'text-zinc-400')} role="status">{show.state==='loading'?'Checking for the next show…':show.state==='offline'?'No connection. Showing copies saved on this device, which work without a network.':'Online. Saved copies on this device also work without a network.'}</p>
+    {id && <p className="mb-4 text-amber-300">This setlist is not saved on this device.</p>}
+    {show.next&&<section className="border border-zinc-700 rounded p-4 mb-5 space-y-2" aria-label="Next show">
+      <div className="flex flex-wrap justify-between gap-2"><h2 className="text-xl font-bold">Next show · {show.next.gig.title}</h2><Link className="text-yellow-400 underline text-sm" to={`/gigs/prepare?gig=${encodeURIComponent(show.next.gig.id)}`}>Show preparation</Link></div>
+      <p className="text-sm text-zinc-400">{[show.next.gig.date,show.next.gig.band_name,show.next.gig.venue_name].filter(Boolean).join(' · ')}</p>
+      {show.next.sets.map(s=><div key={s.label+s.setlistId} className="flex flex-wrap items-center gap-3 border-t border-zinc-800 pt-2">
+        <div className="flex-1 min-w-[12rem]"><strong>{s.label}{s.start?` · ${s.start}`:''}</strong><div className="text-sm text-zinc-400">{s.list?.name||'Missing setlist'} · {s.saved?`Saved on this device ${new Date(s.snapshot.savedAt).toLocaleString()}`:'Not saved on this device'}</div></div>
+        {s.saved&&<Link className={button+' text-yellow-300'} to={`/offline/${encodeURIComponent(s.setlistId)}`}>Open saved copy</Link>}
+        {s.online&&<a className={button+' bg-emerald-800'} href={`/prompter/${encodeURIComponent(s.setlistId)}`}>Perform online</a>}
+      </div>)}
+      {!show.next.sets.length&&<p className="text-sm text-zinc-400">No setlists assigned to this show yet.</p>}
+    </section>}
+    <h2 className="text-xl font-bold mt-2">Saved on this device</h2>
+    <p className="text-xs text-zinc-500 mb-2">Lyrics, notes, charts, tabs and successfully downloaded PDF pages. Audio and editing need the online app. Anyone using this browser profile can read saved setlists.</p>
+    {records.length===0 && <p className="mt-3">No saved setlists. Open a setlist and choose Prepare offline.</p>}
     {focus.id&&!visibleRecords.length&&<p className="text-sm text-zinc-400 mt-3">No offline copies for this band. Choose All bands to see older or unassigned snapshots.</p>}
-    {visibleRecords.map(r=><div key={r.id} className="border border-zinc-700 rounded my-3 p-4 flex flex-wrap items-center gap-4">
+    {orderSavedCopies(visibleRecords,show.next).map(r=><div key={r.id} className="border border-zinc-700 rounded my-3 p-4 flex flex-wrap items-center gap-4">
       <Link className="flex-1 text-yellow-400 text-xl" to={`/offline/${encodeURIComponent(r.id)}`}>{r.name}<div className="text-xs text-zinc-400">{r.songs.length} songs · Saved {new Date(r.savedAt).toLocaleString()}</div></Link>
       <button className={button} onClick={async()=>{if(window.confirm('Remove the offline copy and its downloaded PDF pages from this device?')){await removeOfflineSet(r.id);setRecords(listSnapshots());}}}>Remove</button>
     </div>)}

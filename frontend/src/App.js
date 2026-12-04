@@ -18,6 +18,7 @@ import Charts from "./pages/Charts";
 import Tabs from "./pages/Tabs";
 import MusicImport from "./pages/MusicImport";
 import Backups from "./pages/Backups";
+import Settings from "./pages/Settings";
 import { Toaster } from "sonner";
 
 function App() {
@@ -40,6 +41,7 @@ function App() {
           <Route path="/music-import" element={<MusicImport />} />
           <Route path="/tabs/:songId" element={<Tabs />} />
           <Route path="/backup" element={<Backups />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/offline" element={<OfflinePlayer />} />
           <Route path="/offline/:id" element={<OfflinePlayer />} />
           <Route path="/setlists" element={<Setlists />} />
