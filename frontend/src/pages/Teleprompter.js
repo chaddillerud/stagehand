@@ -16,7 +16,7 @@ import {DISPLAY_OPTIONS,resolveDisplay,displayName} from "../performanceDisplay.
 import usePedalControls from "../components/usePedalControls";
 import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
-import {scrollFrameSeconds} from "../scrollTiming.mjs";
+import {scrollFrameSeconds,songScrollSpeed} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
 import {
@@ -873,10 +873,7 @@ export default function Teleprompter() {
       loadedFontSizeRef.current = fontSize;
 
       // Load song-specific settings for current font size
-      const scrollSpeeds = currentSong.scroll_speeds || { small: 1.0, medium: 1.0, large: 1.0, xlarge: 1.0 };
-      const speedForFontSize = scrollSpeeds[fontSize] ?? currentSong.scroll_speed ?? 1.0;
-
-      setScrollSpeed(speedForFontSize);
+      setScrollSpeed(songScrollSpeed(currentSong, fontSize));
       setAutoScrollEnabled(currentSong.auto_scroll ?? true);
     }
   }, [currentIndex, songs, fontSize]);

@@ -20,7 +20,7 @@ import buildInfo from '../buildInfo.json';
 import usePedalControls from '../components/usePedalControls';
 import PedalSettings from '../components/PedalSettings';
 import {isScroll,scrollElement} from '../pedals.mjs';
-import {scrollFrameSeconds} from '../scrollTiming.mjs';
+import {scrollFrameSeconds,songScrollSpeed} from '../scrollTiming.mjs';
 import {offlineScrollStep} from '../offlineScroll.mjs';
 
 export default function OfflinePlayer() {
@@ -55,6 +55,8 @@ export default function OfflinePlayer() {
   useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=readPosition(`stagehand.offline.session.${id}`);const snapshot=id?readSnapshot(id):null;restored=restoreOfflineIndex(snapshot,saved);}catch{}setIndex(restored);setRestoredId(id);}, [id]);
   useEffect(()=>{if(!id||!songId||restoredId!==id)return;try{const entry=offlineSessionRecord(readSnapshot(id),index,songId);if(entry)writePosition(`stagehand.offline.session.${id}`,entry);}catch{}},[id,index,songId,restoredId]);
   useEffect(() => { if (lyrics.current) lyrics.current.scrollTop = 0; }, [id, index, mode]);
+  // Start each song at the speed tuned for it online at this lyric size (adjustments here are not saved).
+  useEffect(() => { if (song) setSpeed(songScrollSpeed(song, fontSize)); }, [songId, fontSize]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (manual || !playing || !songId || !autoScroll) return;
     let frame, last, fractional = 0;

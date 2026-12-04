@@ -6,3 +6,15 @@ test('suspension does not catch up',()=>assert.equal(scrollFrameSeconds(100,6010
 test('hidden frames do not scroll',()=>assert.equal(scrollFrameSeconds(100,116,'hidden'),0));
 test('invalid or reversed timestamps are ignored',()=>{for(const t of [NaN,Infinity,99,100])assert.equal(scrollFrameSeconds(100,t,'visible'),0)});
 test('normal scrolling resumes on next frame',()=>assert.equal(scrollFrameSeconds(60100,60120,'visible'),.02));
+import {songScrollSpeed} from '../src/scrollTiming.mjs';
+test('online and offline start a song at its saved speed for the current lyric size',()=>{
+  const s={scroll_speeds:{small:1,large:1.4},scroll_speed:1.2};
+  assert.equal(songScrollSpeed(s,'large'),1.4);
+  assert.equal(songScrollSpeed(s,'xlarge'),1.2,'legacy single speed when the size has none');
+  assert.equal(songScrollSpeed({},'large'),1);
+  assert.equal(songScrollSpeed(null,'large'),1);
+  assert.equal(songScrollSpeed({scroll_speeds:{large:9}},'large'),3);
+  assert.equal(songScrollSpeed({scroll_speeds:{large:0.1}},'large'),0.5);
+  assert.equal(songScrollSpeed({scroll_speeds:{large:'fast'},scroll_speed:NaN},'large'),1);
+  assert.equal(songScrollSpeed({scroll_speeds:{large:1.26}},'large'),1.3);
+});
