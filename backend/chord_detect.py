@@ -7,6 +7,8 @@ Output is a *draft* for a musician to verify by ear, never ground truth.
 """
 from __future__ import annotations
 
+import difflib
+import re
 import subprocess
 from dataclasses import dataclass
 
@@ -260,29 +262,14 @@ def whisper_timings(response) -> tuple[str, list[dict], list[dict]]:
 
 
 def chordpro(analysis: Analysis, words: list[dict] | None, lines: list[dict] | None, gap: float = 4.0) -> str:
-    """Place detected chords above lyric words using Whisper word timestamps.
+    """Place detected chords above transcribed words using Whisper word timestamps.
 
     words: [{'word','start','end'}]; lines: [{'start','end'}] (Whisper segments).
     Instrumental gaps longer than `gap` seconds become chord-only lines.
     """
-    chords = [s for s in analysis.segments if s.root is not None]
-    name = lambda s: s.name(analysis.flats)  # noqa: E731
-
-    def chord_line(start: float, end: float, current: str | None) -> str:
-        # A small margin keeps a chord that starts with the first word off the intro line.
-        names = []
-        for s in chords:
-            if s.end > start + 0.25 and s.start < end - 0.25 and name(s) != (names[-1] if names else current):
-                names.append(name(s))
-        return ' '.join(f'[{n}]' for n in names)
-
     words = [w for w in (words or []) if str(w.get('word', '')).strip()]
     if not words:
-        if not chords:
-            return ''
-        names = [name(s) for s in chords]
-        return '\n'.join(' '.join(f'[{n}]' for n in names[i:i + 4]) for i in range(0, len(names), 4))
-
+        return chords_only(analysis)
     groups: list[list[dict]] = []
     if lines:
         for ln in lines:
@@ -295,18 +282,45 @@ def chordpro(analysis: Analysis, words: list[dict] | None, lines: list[dict] | N
             groups.sort(key=lambda g: g[0]['start'])
     else:
         groups = [words[i:i + 8] for i in range(0, len(words), 8)]
+    return render(analysis, [{'words': g} for g in groups], gap)
+
+
+def chords_only(analysis: Analysis) -> str:
+    names = [s.name(analysis.flats) for s in analysis.segments if s.root is not None]
+    return '\n'.join(' '.join(f'[{n}]' for n in names[i:i + 4]) for i in range(0, len(names), 4))
+
+
+def render(analysis: Analysis, groups: list[dict], gap: float = 4.0) -> str:
+    """groups: [{'words': [{'word','start','end'}], 'blank_before': bool, 'label': str|None}] in sung order."""
+    chords = [s for s in analysis.segments if s.root is not None]
+    name = lambda s: s.name(analysis.flats)  # noqa: E731
+
+    def chord_line(start: float, end: float, current: str | None) -> str:
+        # A small margin keeps a chord that starts with the first word off the intro line.
+        names = []
+        for s in chords:
+            if s.end > start + 0.25 and s.start < end - 0.25 and name(s) != (names[-1] if names else current):
+                names.append(name(s))
+        return ' '.join(f'[{n}]' for n in names)
 
     out: list[str] = []
     previous_end, last = 0.0, None
     for group in groups:
-        start = group[0]['start']
+        sung = [w for w in group.get('words') or [] if str(w.get('word', '')).strip()]
+        if group.get('blank_before') and out and out[-1] != '':
+            out.append('')
+        if group.get('label'):
+            out.append('{c: %s}' % group['label'])
+        if not sung:
+            continue
+        start = float(sung[0]['start'])
         if start - previous_end >= gap:
             instrumental = chord_line(previous_end, start, last)
             if instrumental:
                 out.append(instrumental)
                 last = instrumental.split('[')[-1].rstrip('] ')
         parts = []
-        for j, w in enumerate(group):
+        for j, w in enumerate(sung):
             c = analysis.chord_at(float(w['start']) + 0.05)
             text = str(w['word']).strip()
             if c != 'N' and (c != last or j == 0):
@@ -315,10 +329,118 @@ def chordpro(analysis: Analysis, words: list[dict] | None, lines: list[dict] | N
             else:
                 parts.append(text)
         out.append(' '.join(parts))
-        previous_end = float(group[-1].get('end', group[-1]['start']))
+        previous_end = max(previous_end, float(sung[-1].get('end', sung[-1]['start'])))
     end = analysis.segments[-1].end if analysis.segments else previous_end
     if end - previous_end >= gap:
         outro = chord_line(previous_end, end, last)
         if outro:
             out.append(outro)
+    while out and out[-1] == '':
+        out.pop()
     return '\n'.join(out)
+
+
+# --- Merging detected chords with lyrics the musician already has -------------------------------
+
+_LABEL = re.compile(r"^[\[(]?\s*((?:pre-?\s?)?chorus|verse|bridge|intro|outro|solo|instrumental|refrain|hook|interlude|tag|break|coda|breakdown)\b[^\]\)]{0,20}[\])]?\s*:?\s*$", re.I)
+_BRACKETED = re.compile(r"^\s*[\[{].*[\]}]\s*$")
+
+
+def _norm(word: str) -> str:
+    return re.sub(r"[^a-z0-9]", '', word.lower().replace('\u2019', "'"))
+
+
+def lyric_groups(lyrics: str) -> list[dict]:
+    """Split stored lyrics into sung lines; keep stanza breaks and section labels (Chorus, Verse 2...)."""
+    groups: list[dict] = []
+    blank, label = False, None
+    for raw in str(lyrics or '').replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        text = raw.strip()
+        if not text:
+            blank = bool(groups) or label is not None
+            continue
+        if _LABEL.match(text) or _BRACKETED.match(text):
+            if label is not None:  # two labels in a row: keep the first as a label-only group
+                groups.append({'words': [], 'blank_before': blank, 'label': label})
+                blank = False
+            label = text.strip('[](){}: ').strip() or None
+            continue
+        # Lyric brackets would read as chords in ChordPro.
+        text = text.replace('[', '(').replace(']', ')').replace('{', '(').replace('}', ')')
+        groups.append({'words': [{'word': w} for w in text.split()], 'blank_before': blank, 'label': label})
+        blank, label = False, None
+    if label is not None:
+        groups.append({'words': [], 'blank_before': blank, 'label': label})
+    return groups
+
+
+def align_timings(groups: list[dict], sung: list[dict]) -> float:
+    """Give every lyric word a time from Whisper's words (sequence alignment, interpolation between matches).
+
+    Returns the share of lyric words matched to sung words (0 when nothing matched; timings untouched then).
+    """
+    lyric = [w for g in groups for w in g['words']]
+    sung = [w for w in sung if _norm(str(w.get('word', '')))]
+    if not lyric or not sung:
+        return 0.0
+    a = [_norm(w['word']) for w in lyric]
+    b = [_norm(str(w['word'])) for w in sung]
+    times: dict[int, tuple[float, float]] = {}
+    for block in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        for k in range(block.size):
+            s = sung[block.b + k]
+            times[block.a + k] = (float(s['start']), float(s.get('end', s['start'])))
+    if not times:
+        return 0.0
+    known = sorted(times)
+    for i, w in enumerate(lyric):
+        if i in times:
+            w['start'], w['end'] = times[i]
+            continue
+        before = max((k for k in known if k < i), default=None)
+        after = min((k for k in known if k > i), default=None)
+        if before is not None and after is not None:
+            t0, t1 = times[before][1], times[after][0]
+            frac = (i - before) / (after - before)
+            w['start'] = t0 + (t1 - t0) * frac
+        elif before is not None:
+            w['start'] = times[before][1] + 0.4 * (i - before)
+        else:
+            w['start'] = max(0.0, times[after][0] - 0.4 * (after - i))
+        w['end'] = w['start'] + 0.3
+    return len(times) / len(lyric)
+
+
+def spread_timings(groups: list[dict], start: float, end: float) -> None:
+    """No timings available: spread lyric lines evenly across the sung part of the recording."""
+    lines = [g for g in groups if g['words']]
+    if not lines or end <= start:
+        return
+    step = (end - start) / len(lines)
+    for i, g in enumerate(lines):
+        n = len(g['words'])
+        for j, w in enumerate(g['words']):
+            w['start'] = start + step * (i + j / n)
+            w['end'] = w['start'] + step / n
+
+
+def merge_lyrics(analysis: Analysis, lyrics: str, sung: list[dict] | None) -> tuple[str, str]:
+    """Chart of the musician's own lyrics with detected chords. Returns (chordpro, placement).
+
+    placement: 'timed' (chords follow the singing), 'approximate' (lines spread evenly; no usable timings),
+    'chords-only' (no lyrics at all).
+    """
+    groups = lyric_groups(lyrics)
+    if not any(g['words'] for g in groups):
+        if sung:
+            return chordpro(analysis, sung, None), 'timed'
+        return chords_only(analysis), 'chords-only'
+    if sung and align_timings(groups, sung) >= 0.3:
+        return render(analysis, groups), 'timed'
+    chords = [s for s in analysis.segments if s.root is not None]
+    first = chords[0].start if chords else 0.0
+    last = chords[-1].end if chords else (analysis.segments[-1].end if analysis.segments else 0.0)
+    length = last - first
+    # Leave room for an intro and outro; the musician corrects the rest.
+    spread_timings(groups, first + 0.08 * length, last - 0.08 * length)
+    return render(analysis, groups), 'approximate'

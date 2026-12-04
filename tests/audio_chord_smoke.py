@@ -7,6 +7,7 @@ Pure standard library: the runtime CI job has no numpy.
 import io
 import json
 import math
+import re
 import struct
 import urllib.error
 import urllib.request
@@ -42,8 +43,11 @@ def synth(chords, seconds=2.5):
 
 def upload(path, filename, blob, expected):
     boundary = 'stagehand-test-' + uuid.uuid4().hex
-    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: audio/wav\r\n\r\n'.encode()
-            + blob + f'\r\n--{boundary}--\r\n'.encode())
+    if filename is None:  # no file part: the endpoint uses the song's attached recording
+        body = f'--{boundary}--\r\n'.encode()
+    else:
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: audio/wav\r\n\r\n'.encode()
+                + blob + f'\r\n--{boundary}--\r\n'.encode())
     req = urllib.request.Request(BASE + path, data=body, method='POST',
                                  headers={'Authorization': AUTH, 'Content-Type': 'multipart/form-data; boundary=' + boundary})
     try:
@@ -59,7 +63,7 @@ def main():
     verify_target()
     wait_ready()
     marker = 'chord-validation-' + uuid.uuid4().hex[:12]
-    song = None
+    song = existing = None
     try:
         upload('/api/songs/from-audio', marker + '.txt', b'not audio', 400)
         song = upload('/api/songs/from-audio', marker + '.wav', synth(['G', 'C', 'D', 'G']), 200)
@@ -72,9 +76,37 @@ def main():
         saved = request('GET', '/api/songs/' + song['id'])
         assert saved['chord_chart'] == chart and saved['audio_file']
         print('PASS: audio upload creates a song with draft chords, key and a verify-by-ear note without transcription')
+
+        # Chords for a song that already has lyrics: merged into one chart, proposal first, then applied.
+        lyrics = '[Verse 1]\nHello old friend of mine\n\nChorus:\nSing it back to me'
+        existing = request('POST', '/api/songs', {'name': marker + ' existing', 'lyrics': lyrics}, expected=201)
+        path = '/api/songs/' + existing['id'] + '/chords-from-audio'
+        upload(path, marker + '.txt', b'not audio', 400)
+        upload(path, None, None, 400)  # no file and no attached recording
+        blob = synth(['G', 'C', 'D', 'G'])
+        proposal = upload(path, marker + '.wav', blob, 200)
+        assert proposal['applied'] is False and proposal['lyrics_source'] == 'song', proposal
+        assert proposal['placement'] == 'approximate', proposal  # CI has no transcription key
+        text = proposal['chord_chart']
+        plain = re.sub(r'\[[^\]]+\]', '', text)
+        assert 'Hello old friend of mine' in plain and 'Sing it back to me' in plain, text
+        assert '{c: Verse 1}' in text and '{c: Chorus}' in text and '[G]' in text, text
+        assert not request('GET', '/api/songs/' + existing['id']).get('chord_chart'), 'a proposal must not save'
+        applied = upload(path + '?apply=true', marker + '.wav', blob, 200)
+        saved = request('GET', '/api/songs/' + existing['id'])
+        assert applied['applied'] and saved['chord_chart'] == applied['chord_chart'] and saved['lyrics'] == lyrics
+        assert saved['performance_display'] == 'chart' and saved['chart_key'] == applied['chart_key']
+        assert 'auto-detected' in saved['notes']
+        upload(path + '?apply=true', marker + '.wav', blob, 409)  # never overwrites a chart silently
+        upload(path + '?apply=true&replace=true', marker + '.wav', blob, 200)
+        # The new song's attached recording can be reused without uploading again.
+        reused = upload('/api/songs/' + song['id'] + '/chords-from-audio', None, None, 200)
+        assert reused['placement'] == 'chords-only' and reused['chord_chart'] == chart, reused
+        print("PASS: chords from a recording merge with an existing song's lyrics; proposal, apply and replace guard")
     finally:
-        if song:
-            request('DELETE', '/api/songs/' + song['id'])
+        for s in (song, existing):
+            if s:
+                request('DELETE', '/api/songs/' + s['id'])
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ import BuildVersion from "../components/BuildVersion";
 import {useBandFocus} from "../components/BandFocus";
 import {sortSongs} from "../bandScope.mjs";
 import {carriesFiles,pickDroppedAudio} from "../audioDrop.mjs";
+import {matchingSongs} from "../songMatch.mjs";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -21,6 +22,8 @@ export default function Dashboard() {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
+  // null = default choice (the matching song that has lyrics, if any); '' = create a new song.
+  const [audioTarget, setAudioTarget] = useState(null);
   const [dragDepth, setDragDepth] = useState(0);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -89,10 +92,31 @@ export default function Dashboard() {
       return;
     }
 
+    const target=audioMatches.find(s=>s.id===chosenTarget);
+    let replace=false;
+    if(target?.chord_chart?.trim()){
+      if(!window.confirm(`"${target.name}" already has a chord chart. Replace it with chords from this recording?`))return;
+      replace=true;
+    }
     setIsCreatingFromAudio(true);
 
     const formData = new FormData();
     formData.append("file", audioFile);
+
+    if(target){
+      try{
+        const {data}=await axios.post(`${API}/songs/${encodeURIComponent(target.id)}/chords-from-audio?apply=true&replace=${replace}`,formData,{headers:{"Content-Type":"multipart/form-data"}});
+        setAudioFile(null);setAudioTarget(null);setShowAudioSongModal(false);
+        const shown=data.performance_display==='chart'?' The teleprompter now shows chords and lyrics.':'';
+        (data.placement==='timed'?toast.success:toast.warning)(`Chords added to "${target.name}". ${data.message}${shown} Verify by ear.`,{duration:9000});
+        navigate(`/song/${target.id}`);
+      }catch(error){
+        toast.error(error.response?.data?.detail||"Could not add chords from this recording");
+      }finally{
+        setIsCreatingFromAudio(false);
+      }
+      return;
+    }
 
     try {
       const response = await axios.post(`${API}/songs/from-audio?band=${encodeURIComponent(focus.name)}`, formData, {
@@ -115,6 +139,9 @@ export default function Dashboard() {
       setIsCreatingFromAudio(false);
     }
   };
+
+  const audioMatches = audioFile ? matchingSongs(audioFile.name, songs) : [];
+  const chosenTarget = audioTarget ?? (audioMatches.find(s => s.lyrics?.trim())?.id || '');
 
   const createNewSong = () => {
     navigate("/song/new");
@@ -190,7 +217,7 @@ export default function Dashboard() {
       if (isCreatingFromAudio) return;
       const {file, error} = pickDroppedAudio(e.dataTransfer.files);
       if (error) { toast.error(error); return; }
-      setAudioFile(file); setShowAudioSongModal(true);
+      setAudioFile(file); setAudioTarget(null); setShowAudioSongModal(true);
     },
   };
 
@@ -314,7 +341,7 @@ export default function Dashboard() {
               data-testid="audio-song-file-input"
               type="file"
               accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.aac,audio/*"
-              onChange={(e) => setAudioFile(e.target.files[0])}
+              onChange={(e) => {setAudioFile(e.target.files[0]);setAudioTarget(null);}}
               disabled={isCreatingFromAudio}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-none px-4 py-3 text-white file:mr-4 file:py-2 file:px-4 file:rounded-none file:border-0 file:bg-green-600 file:text-white file:font-oswald file:uppercase file:font-bold file:cursor-pointer hover:file:bg-green-700 disabled:opacity-50 mb-6"
             />
@@ -323,6 +350,23 @@ export default function Dashboard() {
                 <div className="text-zinc-400">Selected file:</div>
                 <div className="text-white font-mono text-xs truncate">{audioFile.name}</div>
               </div>
+            )}
+            {audioMatches.length > 0 && (
+              <fieldset className="border border-amber-600 bg-amber-950/30 p-3 mb-4 text-sm space-y-2" disabled={isCreatingFromAudio}>
+                <legend className="px-1 text-amber-300">This looks like a song you already have</legend>
+                {audioMatches.map(s => (
+                  <label key={s.id} className="flex gap-2 items-start">
+                    <input type="radio" name="audio-target" checked={chosenTarget === s.id} onChange={() => setAudioTarget(s.id)} />
+                    <span>Add chords over the lyrics of <b>{s.name}</b>
+                      <span className="block text-xs text-zinc-400">{s.lyrics?.trim() ? 'Has lyrics' : 'No lyrics yet'}{s.chord_chart?.trim() ? ' · already has a chord chart (you will be asked before replacing)' : ''}</span>
+                    </span>
+                  </label>
+                ))}
+                <label className="flex gap-2 items-start">
+                  <input type="radio" name="audio-target" checked={chosenTarget === ''} onChange={() => setAudioTarget('')} />
+                  <span>Create a separate new song</span>
+                </label>
+              </fieldset>
             )}
             <div className="flex gap-4">
               <button
@@ -334,10 +378,10 @@ export default function Dashboard() {
                 {isCreatingFromAudio ? (
                   <>
                     <Loader2 size={18} className="animate-spin" />
-                    Creating...
+                    {chosenTarget ? 'Detecting chords...' : 'Creating...'}
                   </>
                 ) : (
-                  'Create Song'
+                  chosenTarget ? 'Add Chords' : 'Create Song'
                 )}
               </button>
               <button
@@ -345,6 +389,7 @@ export default function Dashboard() {
                 onClick={() => {
                   setShowAudioSongModal(false);
                   setAudioFile(null);
+                  setAudioTarget(null);
                 }}
                 disabled={isCreatingFromAudio}
                 className="flex-1 rounded-none font-oswald uppercase tracking-wider font-bold bg-zinc-800 text-white hover:bg-zinc-700 border-2 border-zinc-700 px-6 py-3 disabled:opacity-50"

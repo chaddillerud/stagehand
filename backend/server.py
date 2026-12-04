@@ -283,6 +283,36 @@ NO_LYRICS_NOTE = "Lyrics could not be transcribed, so chords are not placed over
 DRAFT_CHORD_NOTE = "Chords, key and tempo were auto-detected from the recording as a draft. Verify by ear before performing."
 
 whisper_timings = chord_detect.whisper_timings
+AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.mp4', '.ogg', '.flac', '.aac']
+
+
+async def transcribe_timed(path, label: str):
+    """Whisper with word timings: (text, words, lines). Never raises; skipped when no key is configured."""
+    if not os.getenv("OPENAI_API_KEY"):
+        logger.warning(f"Could not transcribe audio for {label}: OPENAI_API_KEY is not set")
+        return "", [], []
+    try:
+        stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        with open(path, "rb") as audio_file:
+            response = await stt.audio.transcriptions.create(
+                file=audio_file,
+                model="whisper-1",
+                response_format="verbose_json",
+                timestamp_granularities=["word", "segment"],
+            )
+        logger.info(f"Transcribed audio for {label}")
+        return whisper_timings(response)
+    except Exception as e:
+        logger.warning(f"Could not transcribe audio: {e}")
+        return "", [], []
+
+
+async def detect_chords_in(path):
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(lambda: chord_detect.analyze(chord_detect.decode(str(path)))), timeout=180)
+    except Exception as e:
+        logger.warning(f"Could not detect chords: {e}")
+        return None
 
 
 # Create song from audio file (upload, transcribe, extract duration - all in one)
@@ -328,30 +358,7 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         logger.warning(f"Could not extract duration from audio: {e}")
 
     # Transcribe lyrics (with word timings) and detect draft chords concurrently; either may fail independently.
-    async def transcribe_words():
-        try:
-            stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-            with open(audio_path, "rb") as audio_file:
-                response = await stt.audio.transcriptions.create(
-                    file=audio_file,
-                    model="whisper-1",
-                    response_format="verbose_json",
-                    timestamp_granularities=["word", "segment"],
-                )
-            logger.info(f"Transcribed audio for new song {song_id}")
-            return whisper_timings(response)
-        except Exception as e:
-            logger.warning(f"Could not transcribe audio: {e}")
-            return "", [], []
-
-    async def detect_chords():
-        try:
-            return await asyncio.wait_for(asyncio.to_thread(lambda: chord_detect.analyze(chord_detect.decode(str(audio_path)))), timeout=180)
-        except Exception as e:
-            logger.warning(f"Could not detect chords: {e}")
-            return None
-
-    (transcribed_lyrics, words, lines), analysis = await asyncio.gather(transcribe_words(), detect_chords())
+    (transcribed_lyrics, words, lines), analysis = await asyncio.gather(transcribe_timed(audio_path, f"new song {song_id}"), detect_chords_in(audio_path))
     detected = {}
     if analysis is not None:
         chart = chord_detect.chordpro(analysis, words, lines)
@@ -391,6 +398,96 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         del song_doc["_id"]
 
     return song_doc
+
+
+PLACEMENT_NOTES = {
+    "timed": "Chords follow the singing in the recording.",
+    "approximate": "Chords are spread evenly over the lyrics because the recording could not be transcribed. Move them to the right words.",
+    "chords-only": "The song has no lyrics, so only the chord sequence is shown.",
+}
+
+
+# Detect chords in a recording and place them over this song's own lyrics.
+@api_router.post("/songs/{song_id}/chords-from-audio")
+async def chords_from_audio(song_id: str, apply: bool = False, replace: bool = False, file: Optional[UploadFile] = File(default=None)):
+    """Propose (or, with apply, save) a ChordPro chart: the song's lyrics with chords detected from a recording.
+
+    Uses the uploaded file, otherwise the song's attached practice audio. Without apply nothing is saved.
+    apply never overwrites an existing chart unless replace is set, and never if the chart changed meanwhile.
+    """
+    song = await db.songs.find_one({"id": song_id}, {"_id": 0})
+    if not song:
+        raise HTTPException(status_code=404, detail="Song not found")
+    temp_path = None
+    try:
+        if file is not None and file.filename:
+            ext = os.path.splitext(file.filename)[1].lower()
+            if ext not in AUDIO_EXTENSIONS:
+                raise HTTPException(status_code=400, detail=f"Unsupported file type. Allowed: {', '.join(AUDIO_EXTENSIONS)}")
+            content = await file.read()
+            if len(content) > 50 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(content)
+                temp_path = tmp.name
+            audio_path = temp_path
+        else:
+            from backup_archive import safe_audio
+            stored = song.get("audio_file") or ""
+            if not safe_audio(stored) or not (AUDIO_STORAGE_DIR / stored).exists():
+                raise HTTPException(status_code=400, detail="Choose a recording: this song has no practice audio attached.")
+            audio_path = AUDIO_STORAGE_DIR / stored
+
+        lyrics = song.get("lyrics") or ""
+        (text, words, _lines), analysis = await asyncio.gather(transcribe_timed(audio_path, f"song {song_id}"), detect_chords_in(audio_path))
+        if analysis is None or not any(s.root is not None for s in analysis.segments):
+            raise HTTPException(status_code=422, detail="No chords could be detected in this recording.")
+        chart, placement = chord_detect.merge_lyrics(analysis, lyrics, words)
+        result = {
+            "chord_chart": chart[:100000],
+            "chart_key": analysis.key or "",
+            "key": analysis.key or "",
+            "tempo": str(analysis.tempo) if analysis.tempo else "",
+            "placement": placement,
+            "lyrics_source": "song" if lyrics.strip() else ("recording" if words else "none"),
+            "message": PLACEMENT_NOTES[placement],
+            "applied": False,
+        }
+        if not apply:
+            return result
+
+        existing = song.get("chord_chart")
+        if (existing or "").strip() and not replace:
+            raise HTTPException(status_code=409, detail="This song already has a chord chart. Confirm replacing it.")
+        note = f"{DRAFT_CHORD_NOTE} {PLACEMENT_NOTES[placement]}"
+        notes = song.get("notes") or ""
+        update = {
+            "chord_chart": result["chord_chart"],
+            "chart_key": result["chart_key"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if DRAFT_CHORD_NOTE not in notes:
+            update["notes"] = f"{notes}\n\n{note}".strip()[:10000]
+        if not (song.get("key") or "").strip() and result["key"]:
+            update["key"] = result["key"]
+        if not (song.get("tempo") or "").strip() and result["tempo"]:
+            update["tempo"] = result["tempo"]
+        # Asking for chords over the lyrics means wanting them on stage: lyrics-only display becomes Chords & lyrics.
+        if placement != "chords-only" and (song.get("performance_display") or "lyrics") == "lyrics":
+            update["performance_display"] = "chart"
+            result["performance_display"] = "chart"
+        guard = {"id": song_id, "chord_chart": existing} if "chord_chart" in song else {"id": song_id, "chord_chart": {"$exists": False}}
+        outcome = await db.songs.update_one(guard, {"$set": update})
+        if outcome.matched_count != 1:
+            raise HTTPException(status_code=409, detail="The song changed while chords were detected. Try again.")
+        result["applied"] = True
+        return result
+    finally:
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
 
 
 # Audio file upload for practice mode with optional transcription

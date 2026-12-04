@@ -1,5 +1,6 @@
 """Unit tests for backend/chord_detect.py using synthesized recordings (no network, no secrets)."""
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -143,6 +144,56 @@ def test_decode_with_ffmpeg_when_available():
             pass
         else:
             raise AssertionError('invalid audio must raise')
+
+def _song():
+    # Intro G (0-4), verse: C over "Hello old", D over "friend of mine", chorus G then Em, outro Em.
+    return cd.Analysis(
+        segments=[cd.ChordSegment(0, 4, 7), cd.ChordSegment(4, 6, 0), cd.ChordSegment(6, 10, 2),
+                  cd.ChordSegment(10, 13, 7), cd.ChordSegment(13, 24, 4, True)],
+        key='G', tempo=100, flats=False)
+
+
+LYRICS = "[Verse 1]\nHello old friend of mine\n\nChorus:\nSing it back to me\n"
+STRIP = re.compile(r'\[[^\]]+\]')
+
+
+def test_merge_uses_the_musicians_lyrics_and_sung_timings():
+    # Whisper mishears one word ("Hollow") and adds a filler ("yeah"); the stored lyrics win.
+    sung = [{'word': w, 'start': s, 'end': s + 0.4} for w, s in [
+        ('Hollow', 4.1), ('old', 4.6), ('friend', 6.2), ('of', 6.8), ('mine', 7.3),
+        ('yeah', 8.5), ('Sing', 10.2), ('it', 10.6), ('back', 13.1), ('to', 13.5), ('me', 14.0)]]
+    text, placement = cd.merge_lyrics(_song(), LYRICS, sung)
+    assert placement == 'timed'
+    assert text.split('\n') == [
+        '{c: Verse 1}', '[G]', '[C]Hello old [D]friend of mine', '',
+        '{c: Chorus}', '[G]Sing it [Em]back to me'], text  # outro stays on Em: no repeat
+
+
+def test_merge_without_timings_spreads_lines_and_says_so():
+    text, placement = cd.merge_lyrics(_song(), LYRICS, [])
+    assert placement == 'approximate'
+    rows = text.split('\n')
+    lyric_rows = [r for r in rows if r and not r.startswith('{') and STRIP.sub('', r).strip()]
+    assert [STRIP.sub('', r) for r in lyric_rows] == ['Hello old friend of mine', 'Sing it back to me'], rows
+    assert rows[0] == '{c: Verse 1}' and '' in rows and '{c: Chorus}' in rows, rows
+    assert all('[' in r for r in lyric_rows), rows  # every sung line carries chords
+
+
+def test_merge_with_unrelated_transcript_falls_back_to_approximate():
+    sung = [{'word': 'zzz', 'start': 5.0, 'end': 5.3}]
+    assert cd.merge_lyrics(_song(), LYRICS, sung)[1] == 'approximate'
+
+
+def test_merge_without_lyrics_uses_transcript_or_chords_only():
+    sung = [{'word': 'Hello', 'start': 4.1, 'end': 4.5}]
+    assert cd.merge_lyrics(_song(), '', sung) == ('[G]\n[C]Hello\n[D] [G] [Em]', 'timed')
+    assert cd.merge_lyrics(_song(), '  \n', None) == ('[G] [C] [D] [G]\n[Em]', 'chords-only')
+
+
+def test_lyric_brackets_are_not_read_as_chords():
+    groups = cd.lyric_groups('Oh [whispered] yeah\n(x2)')
+    assert [w['word'] for w in groups[0]['words']] == ['Oh', '(whispered)', 'yeah']
+    assert groups[1]['label'] is None and groups[1]['words'][0]['word'] == '(x2)'
 
 
 if __name__ == '__main__':
