@@ -323,6 +323,11 @@ export default function SongEditor() {
                   className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
                 />
               </div>
+              {/^https:\/\//.test(loaded?.source_url||'') && (
+                <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
+                  Listen on {/youtube\.com/.test(loaded.source_url) ? "YouTube" : /bandcamp\.com/.test(loaded.source_url) ? "Bandcamp" : "the original site"}
+                </a>
+              )}
 
               {/* Key, Tempo, Duration */}
               <div className="grid grid-cols-3 gap-4">

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-// Add a song from a Bandcamp track link: to the library, and optionally to a band's repertoire.
+// Add a song from a Bandcamp track or YouTube video link: to the library, and optionally to a band's repertoire.
 // requireBand: the band is always added (Repertoire page); otherwise it is a choice (song library).
 export default function SongFromLink({ bandId = "", bandName = "", requireBand = false, onClose, onDone }) {
   const [url, setUrl] = useState("");
@@ -13,13 +13,16 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
   const [audio, setAudio] = useState(true);
   const [busy, setBusy] = useState(false);
   const addToBand = !!bandId && (requireBand || toBand);
+  // YouTube gives details only: its audio is never downloaded, so there is nothing to keep or draft chords from.
+  const youtube = /(^|\/\/|\.)(youtube\.com|youtu\.be)(\/|$)/i.test(url.trim());
+  const useAudio = audio && !youtube;
 
   const submit = async (e) => {
     e.preventDefault();
     if (busy || !url.trim()) return;
     setBusy(true);
     try {
-      const { data } = await axios.post(`${API}/songs/from-link`, { url: url.trim(), band_id: addToBand ? bandId : "", audio });
+      const { data } = await axios.post(`${API}/songs/from-link`, { url: url.trim(), band_id: addToBand ? bandId : "", audio: useAudio });
       const name = `"${data.song.name}"`;
       const band = addToBand ? ` and ${data.added_to_band ? "added to" : "already in"} ${bandName}'s repertoire` : "";
       if (!data.created) toast.success(`${name} was already in your library${band}.`);
@@ -27,7 +30,7 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
         const extras = [data.lyrics_source === "bandcamp" ? "lyrics from Bandcamp" : data.lyrics_source === "transcribed" ? "transcribed lyrics" : "",
           data.audio_attached ? "practice audio" : "", data.song.chord_chart ? "draft chords (verify by ear)" : ""].filter(Boolean);
         toast.success(`Added ${name} to your library${band}.${extras.length ? " With " + extras.join(", ") + "." : ""}`, { duration: 8000 });
-        if (!data.song.lyrics) toast.warning("Bandcamp has no lyrics for this song. Add them in the editor.", { duration: 8000 });
+        if (!data.song.lyrics) toast.warning(`${data.site || "The site"} has no lyrics for this song. Add them in the editor.`, { duration: 8000 });
       }
       (data.warnings || []).forEach((w) => toast.warning(w, { duration: 8000 }));
       onDone?.(data);
@@ -45,14 +48,14 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
         <h3 id="song-from-link-title" className="text-2xl font-oswald font-bold uppercase flex items-center gap-2">
           <Link2 size={22} strokeWidth={2} /> Add from link
         </h3>
-        <p className="text-zinc-400 text-sm">Paste a Bandcamp track link. Title, artist, length, album, credits and any published lyrics are filled in.</p>
+        <p className="text-zinc-400 text-sm">Paste a Bandcamp track or YouTube video link. Title, artist and length are filled in, plus album, credits and any published lyrics from Bandcamp. The song keeps the link so you can listen from its page.</p>
         <input
           data-testid="song-link-input"
           type="url"
           inputMode="url"
           autoFocus
           required
-          placeholder="https://artist.bandcamp.com/track/song-name"
+          placeholder="Bandcamp track or YouTube link"
           className="w-full bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
@@ -65,14 +68,18 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
           </label>
         )}
         {requireBand && <p className="text-sm text-zinc-300">The song goes in your library and in {bandName}'s repertoire.</p>}
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" className="mt-1" checked={audio} onChange={(e) => setAudio(e.target.checked)} disabled={busy} />
-          <span>Keep the recording as practice audio and draft chords, key and tempo from it <span className="text-zinc-500">(takes up to a few minutes)</span></span>
-        </label>
+        {youtube ? (
+          <p className="text-xs text-zinc-500">YouTube links add the song's details and link only. For practice audio and draft chords, use From Audio with your own recording.</p>
+        ) : (
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={audio} onChange={(e) => setAudio(e.target.checked)} disabled={busy} />
+            <span>Bandcamp: keep the recording as practice audio and draft chords, key and tempo from it <span className="text-zinc-500">(takes up to a few minutes)</span></span>
+          </label>
+        )}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary px-4 py-2 text-sm" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="submit" data-testid="song-link-submit" className="btn-primary px-4 py-2 text-sm flex items-center gap-2" disabled={busy || !url.trim()}>
-            {busy && <Loader2 size={16} className="animate-spin" />}{busy ? (audio ? "Adding and listening…" : "Adding…") : "Add song"}
+            {busy && <Loader2 size={16} className="animate-spin" />}{busy ? (useAudio ? "Adding and listening…" : "Adding…") : "Add song"}
           </button>
         </div>
       </form>

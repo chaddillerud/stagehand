@@ -293,7 +293,7 @@ export default function Dashboard() {
               <button
                 data-testid="create-song-from-link-btn"
                 onClick={() => setShowLinkModal(true)}
-                title="Add a song from a Bandcamp link"
+                title="Add a song from a Bandcamp or YouTube link"
                 className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
               >
                 <Link2 size={18} strokeWidth={2} />

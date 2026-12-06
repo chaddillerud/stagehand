@@ -504,12 +504,12 @@ def _exact(value: str):
     return {"$regex": f"^{re.escape(value)}$", "$options": "i"}
 
 
-# Add a song from a public link (Bandcamp track): to the library, and optionally to a band's repertoire.
+# Add a song from a public link (Bandcamp track or YouTube video): to the library, and optionally to a band's repertoire.
 @api_router.post("/songs/from-link")
 async def create_song_from_link(request: LinkImportRequest):
     """Library: reuses a song already added from this link (or with the same title and artist), else creates it
     with title, artist, duration, album/credits and any published lyrics; with audio, also keeps the Bandcamp
-    preview as practice audio and drafts chords from it. Repertoire: with band_id, adds the song to that band."""
+    preview as practice audio and drafts chords from it. YouTube gives details only (no audio is downloaded). Repertoire: with band_id, adds the song to that band."""
     try:
         details = await link_import.fetch_details(request.url)
     except link_import.LinkError as e:
@@ -569,7 +569,7 @@ async def create_song_from_link(request: LinkImportRequest):
                             fields["chart_key"] = analysis.key
                     if analysis.tempo:
                         fields["tempo"] = str(analysis.tempo)
-        elif request.audio:
+        elif request.audio and details.get("site") == "Bandcamp":
             warnings.append("Bandcamp has no playable audio for this track, so no practice audio or chords were added.")
         if band:
             fields["bands"] = [band["name"]]
@@ -589,7 +589,7 @@ async def create_song_from_link(request: LinkImportRequest):
         if not any(str(n).strip().lower() == band["name"].strip().lower() for n in song.get("bands") or []):
             await db.songs.update_one({"id": song["id"]}, {"$push": {"bands": band["name"]}, "$set": {"updated_at": stamp}})
         song = await db.songs.find_one({"id": song["id"]}, {"_id": 0})
-    return {"song": Song.model_validate(song).model_dump(mode="json"), "created": created, "added_to_band": added_to_band,
+    return {"song": Song.model_validate(song).model_dump(mode="json"), "site": details.get("site", ""), "created": created, "added_to_band": added_to_band,
             "audio_attached": audio_attached, "lyrics_source": lyrics_source, "warnings": warnings}
 
 
