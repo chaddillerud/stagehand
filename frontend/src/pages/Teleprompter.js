@@ -19,6 +19,7 @@ import {isScroll,scrollElement} from "../pedals.mjs";
 import {scrollFrameSeconds,songScrollSpeed} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
+import YouTubeTrack, {youtubeIdFromEmbed} from "../components/YouTubeTrack";
 import {
   Play,
   Pause,
@@ -79,6 +80,9 @@ export default function Teleprompter() {
   const [stageMargin,setStageMargin]=useState(()=>Number(readPreference('stageMargin','24',['12','24','48','72'])));
   const [practiceMode, setPracticeMode] = useState(false); // Practice mode with audio playback
   const [audioMuted, setAudioMuted] = useState(false);
+  // Songs whose recording file failed to load this session; Practice Mode then uses the song's YouTube link.
+  const [brokenAudio, setBrokenAudio] = useState({});
+  const trackOf = (song) => song?.audio_file && !brokenAudio[song.id] ? 'file' : youtubeIdFromEmbed(song?.listen_embed) ? 'link' : '';
   const [clickTrackEnabled, setClickTrackEnabled] = useState(false); // Click track / metronome
   const [clickSoundMuted, setClickSoundMuted] = useState(false); // Mute sound but keep visual pulse
   const [clickSound, setClickSound] = useState('click'); // Sound type: click, woodblock, cowbell, tambo
@@ -421,16 +425,18 @@ export default function Teleprompter() {
     if (!practiceMode || !audioRef.current || songs.length === 0) return;
 
     const currentSong = songs[currentIndex];
-    if (!currentSong?.audio_file) return;
+    if (!trackOf(currentSong)) return;
 
     // If playing, auto-play the new song's audio
     if (isPlaying) {
       audioRef.current.play().catch(() => {});
     }
-  }, [currentIndex, practiceMode, songs, isPlaying]);
+    // trackOf changes with brokenAudio: a missing file switches to the link, which should keep playing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentIndex, practiceMode, songs, isPlaying, brokenAudio]);
 
   // Count songs with audio for practice mode indicator
-  const songsWithAudio = songs.filter(s => s.audio_file).length;
+  const songsWithAudio = songs.filter(s => trackOf(s)).length;
 
   // Initialize Audio Context for click track
   const initAudioContext = () => {
@@ -1778,7 +1784,7 @@ export default function Teleprompter() {
                   <div className="flex items-center gap-2">
                     <GripVertical size={12} strokeWidth={1.5} />
                     <span>{index + 1}. {song.name}</span>
-                    {song.audio_file && practiceMode && (
+                    {trackOf(song) && practiceMode && (
                       <Music size={12} className={index === currentIndex ? 'text-black' : 'text-green-500'} />
                     )}
                   </div>
@@ -1792,16 +1798,21 @@ export default function Teleprompter() {
             <div className="mb-4 p-3 bg-zinc-950/80 border border-zinc-800 rounded-none">
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <Music size={18} className={currentSong?.audio_file ? 'text-green-500' : 'text-zinc-600'} />
+                  <Music size={18} className={trackOf(currentSong) ? 'text-green-500' : 'text-zinc-600'} />
                   <span className="text-xs font-oswald uppercase text-zinc-400">Practice Mode</span>
                 </div>
 
-                {currentSong?.audio_file ? (
+                {trackOf(currentSong) === 'file' ? (
                   <>
                     <audio
                       ref={audioRef}
                       src={`${API}/audio/${encodeURIComponent(currentSong.audio_file)}`}
-                      onError={() => toast.error("Practice track unavailable. Replace it in the Song Editor.")}
+                      onError={() => {
+                        const id = currentSong.id;
+                        setBrokenAudio(old => ({ ...old, [id]: true }));
+                        if (youtubeIdFromEmbed(currentSong.listen_embed)) toast.warning(`"${currentSong.name}": recording file missing, playing its YouTube link instead.`);
+                        else toast.error(`"${currentSong.name}": recording file missing. Add a recording or YouTube link on the song's Audio tab.`);
+                      }}
                       muted={audioMuted}
                       onEnded={() => {
                         // Auto-advance to next song when audio ends
@@ -1825,9 +1836,31 @@ export default function Teleprompter() {
                       {audioMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
                     </button>
                   </>
+                ) : trackOf(currentSong) === 'link' ? (
+                  <>
+                    <YouTubeTrack
+                      key={currentSong.id}
+                      ref={audioRef}
+                      videoId={youtubeIdFromEmbed(currentSong.listen_embed)}
+                      title={`${currentSong.name} on YouTube`}
+                      muted={audioMuted}
+                      onEnded={() => { if (currentIndex < songs.length - 1) next(); }}
+                      onError={(why) => toast.error(`"${currentSong.name}": ${why}`, { duration: 10000 })}
+                    />
+                    <div className="flex-1 flex items-center gap-3">
+                      <span className="text-xs text-green-500 font-mono">♪ Playing from YouTube (needs internet)</span>
+                    </div>
+                    <button
+                      onClick={() => setAudioMuted(!audioMuted)}
+                      className={`p-2 rounded-none transition-colors ${audioMuted ? 'text-red-500 bg-red-500/10' : 'text-zinc-400 hover:text-white'}`}
+                      title={audioMuted ? 'Unmute' : 'Mute'}
+                    >
+                      {audioMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                    </button>
+                  </>
                 ) : (
                   <div className="flex-1 text-xs text-zinc-500 font-mono">
-                    No practice track for this song
+                    No practice track. Add a recording or YouTube link on the song's Audio tab.
                   </div>
                 )}
               </div>

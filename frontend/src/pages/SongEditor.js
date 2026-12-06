@@ -1,4 +1,5 @@
 import {listenSite,playerHeight} from "../listen.mjs";
+import YouTubeTrack, {youtubeIdFromEmbed} from "../components/YouTubeTrack";
 import { useState, useEffect, useRef } from "react";
 import {rememberWork} from "../home.mjs";
 import {useBandFocus} from "../components/BandFocus";
@@ -32,8 +33,10 @@ export default function SongEditor() {
   const [notes, setNotes] = useState("");
   const [lyrics, setLyrics] = useState("");
   const [listenLink, setListenLink] = useState("");
+  const [linkProblem, setLinkProblem] = useState("");
   const [section,setSection]=useState(isNew?'details':'music');
   const [loaded,setLoaded]=useState(null);
+  useEffect(() => { setLinkProblem(""); }, [loaded?.listen_embed]);
   const [saving,setSaving]=useState(false);
   const [loadError,setLoadError]=useState(false);
   const [chart,setChart]=useState(''),[chartKey,setChartKey]=useState(''),[tab,setTab]=useState(''),[source,setSource]=useState('');
@@ -82,6 +85,7 @@ export default function SongEditor() {
       setName(song.name);
       setArtist(song.artist || "");
       setListenLink(song.source_url || "");
+      setLinkProblem("");
       setSongKey(song.key || "");
       setTempo(song.tempo || "");
       setDuration(song.duration || "");
@@ -498,7 +502,15 @@ export default function SongEditor() {
                 {listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()) && <p className="text-xs text-red-300 mt-1">Use a full https:// link.</p>}
                 {loaded?.source_url && listenLink.trim() === loaded.source_url && (
                   <div className="mt-2 space-y-1">
-                    {playerHeight(loaded.listen_embed) !== null ? (
+                    {youtubeIdFromEmbed(loaded.listen_embed) ? (
+                      <>
+                        <YouTubeTrack key={loaded.listen_embed} videoId={youtubeIdFromEmbed(loaded.listen_embed)} title={`${loaded.name} on YouTube`}
+                          className="w-full max-w-[560px] aspect-video bg-black rounded-lg overflow-hidden"
+                          onError={(why) => setLinkProblem(why)} />
+                        {linkProblem ? <p data-testid="listen-link-problem" className="text-sm text-red-300">{linkProblem} Practice Mode cannot play this link.</p>
+                          : <p className="text-xs text-emerald-400">Practice Mode plays this link when the song has no recording (needs internet).</p>}
+                      </>
+                    ) : playerHeight(loaded.listen_embed) !== null ? (
                       <iframe data-testid="song-listen-player" src={loaded.listen_embed} title={`${loaded.name} on ${listenSite(loaded.source_url)}`} loading="lazy"
                         referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
                         style={{display:"block",width:"100%",maxWidth:560,border:0,borderRadius:8,...(playerHeight(loaded.listen_embed)?{height:playerHeight(loaded.listen_embed)}:{aspectRatio:"16 / 9"})}} />
