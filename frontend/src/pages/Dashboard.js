@@ -1,13 +1,14 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Mic, Link2, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 import {useBandFocus} from "../components/BandFocus";
 import {sortSongs} from "../bandScope.mjs";
 import {carriesFiles,pickDroppedAudio} from "../audioDrop.mjs";
 import {matchingSongs} from "../songMatch.mjs";
+import SongFromLink from "../components/SongFromLink";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -20,6 +21,7 @@ export default function Dashboard() {
   const [songs, setSongs] = useState([]);
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showLinkModal, setShowLinkModal] = useState(false);
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
   // null = default choice (the matching song that has lyrics, if any); '' = create a new song.
@@ -289,6 +291,15 @@ export default function Dashboard() {
                 From Audio
               </button>
               <button
+                data-testid="create-song-from-link-btn"
+                onClick={() => setShowLinkModal(true)}
+                title="Add a song from a Bandcamp link"
+                className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
+              >
+                <Link2 size={18} strokeWidth={2} />
+                From Link
+              </button>
+              <button
                 data-testid="create-song-btn"
                 onClick={createNewSong}
                 className="btn-primary rounded-lg px-5 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
@@ -320,6 +331,11 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {showLinkModal && (
+        <SongFromLink bandId={focus.id} bandName={focus.name} onClose={() => setShowLinkModal(false)}
+          onDone={({song, created}) => {setSongs(old => old.some(s => s.id === song.id) ? old.map(s => s.id === song.id ? song : s) : [...old, song]);setShowLinkModal(false);if (created) navigate(`/song/${song.id}`);}} />
+      )}
 
       {/* New Song from Audio Modal */}
       {showAudioSongModal && (

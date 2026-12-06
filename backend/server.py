@@ -2,6 +2,7 @@ from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Query
 from fastapi.responses import FileResponse, JSONResponse
 from build_version import build_version
 import chord_detect
+import link_import
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -11,6 +12,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 import uuid
+import re
 from datetime import datetime, timezone
 import aiohttp
 import asyncio
@@ -70,6 +72,7 @@ class Song(BaseModel):
     time_signature: str = Field(default="", max_length=30)
     readiness: str = Field(default="unrated", max_length=30)
     arrangement_of: str = Field(default="", max_length=100)
+    source_url: str = Field(default="", max_length=2000)  # Where the song was added from (e.g. a Bandcamp track)
     lyric_history: List[LyricRevision] = Field(default_factory=list, max_length=10)
     model_config = ConfigDict(extra="ignore")
 
@@ -488,6 +491,106 @@ async def chords_from_audio(song_id: str, apply: bool = False, replace: bool = F
                 os.unlink(temp_path)
             except OSError:
                 pass
+
+
+class LinkImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2000)
+    band_id: str = Field(default="", pattern=r"^$|^[A-Za-z0-9_-]{1,100}$")
+    audio: bool = True
+
+
+def _exact(value: str):
+    return {"$regex": f"^{re.escape(value)}$", "$options": "i"}
+
+
+# Add a song from a public link (Bandcamp track): to the library, and optionally to a band's repertoire.
+@api_router.post("/songs/from-link")
+async def create_song_from_link(request: LinkImportRequest):
+    """Library: reuses a song already added from this link (or with the same title and artist), else creates it
+    with title, artist, duration, album/credits and any published lyrics; with audio, also keeps the Bandcamp
+    preview as practice audio and drafts chords from it. Repertoire: with band_id, adds the song to that band."""
+    try:
+        details = await link_import.fetch_details(request.url)
+    except link_import.LinkError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    band = None
+    if request.band_id:
+        band = await db.stagehand_bands.find_one({"id": request.band_id}, {"_id": 0, "id": 1, "name": 1})
+        if not band:
+            raise HTTPException(status_code=404, detail="Band not found")
+    warnings = []
+    song = await db.songs.find_one({"source_url": details["source_url"]}, {"_id": 0})
+    if song is None:
+        song = await db.songs.find_one({"name": _exact(details["title"]), "artist": _exact(details["artist"])}, {"_id": 0})
+    created = song is None
+    audio_attached = False
+    lyrics_source = ""
+    if created:
+        song_id = str(uuid.uuid4())
+        fields = {"id": song_id, "name": details["title"], "artist": details["artist"], "duration": details["duration"],
+                  "lyrics": details["lyrics"], "notes": link_import.describe(details), "source_url": details["source_url"]}
+        if details["lyrics"]:
+            lyrics_source = "bandcamp"
+        if request.audio and details["audio_url"]:
+            audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}.mp3"
+            audio_path = AUDIO_STORAGE_DIR / audio_filename
+            try:
+                with open(audio_path, "wb") as sink:
+                    await link_import.download_audio(details["audio_url"], sink)
+                audio_attached = True
+            except link_import.LinkError as e:
+                warnings.append(f"Audio was not added: {e}")
+                audio_path.unlink(missing_ok=True)
+            if audio_attached:
+                fields["audio_file"] = audio_filename
+                if not fields["duration"]:
+                    try:
+                        info = AudioFile(str(audio_path)).info
+                        fields["duration"] = f"{int(info.length) // 60}:{int(info.length) % 60:02d}"
+                    except Exception:
+                        pass
+                (text, words, lines), analysis = await asyncio.gather(transcribe_timed(audio_path, f"new song {song_id}"), detect_chords_in(audio_path))
+                if not fields["lyrics"] and text:
+                    fields["lyrics"] = text
+                    lyrics_source = "transcribed"
+                if analysis is not None and any(s.root is not None for s in analysis.segments):
+                    if details["lyrics"]:
+                        chart, _placement = chord_detect.merge_lyrics(analysis, details["lyrics"], words)
+                    else:
+                        chart = chord_detect.chordpro(analysis, words, lines)
+                    if chart:
+                        fields["chord_chart"] = chart[:100000]
+                        note = DRAFT_CHORD_NOTE if fields["lyrics"] else DRAFT_CHORD_NOTE + " " + NO_LYRICS_NOTE
+                        fields["notes"] = f"{fields['notes']}\n\n{note}"[:10000]
+                    if analysis.key:
+                        fields["key"] = analysis.key
+                        if fields.get("chord_chart"):
+                            fields["chart_key"] = analysis.key
+                    if analysis.tempo:
+                        fields["tempo"] = str(analysis.tempo)
+        elif request.audio:
+            warnings.append("Bandcamp has no playable audio for this track, so no practice audio or chords were added.")
+        if band:
+            fields["bands"] = [band["name"]]
+        song_obj = Song(**fields)
+        song = song_obj.model_dump()
+        song["created_at"] = song["created_at"].isoformat()
+        song["updated_at"] = song["updated_at"].isoformat()
+        await db.songs.insert_one(song)
+        song.pop("_id", None)
+    added_to_band = False
+    if band:
+        stamp = datetime.now(timezone.utc).isoformat()
+        profile = BandProfile(status="active", readiness="auto", revision=uuid.uuid4().hex, updated_at=stamp).model_dump()
+        field = f"band_repertoire.{band['id']}"
+        outcome = await db.songs.update_one({"id": song["id"], field: {"$exists": False}}, {"$set": {field: profile, "updated_at": stamp}})
+        added_to_band = outcome.modified_count == 1
+        if not any(str(n).strip().lower() == band["name"].strip().lower() for n in song.get("bands") or []):
+            await db.songs.update_one({"id": song["id"]}, {"$push": {"bands": band["name"]}, "$set": {"updated_at": stamp}})
+        song = await db.songs.find_one({"id": song["id"]}, {"_id": 0})
+    return {"song": Song.model_validate(song).model_dump(mode="json"), "created": created, "added_to_band": added_to_band,
+            "audio_attached": audio_attached, "lyrics_source": lyrics_source, "warnings": warnings}
 
 
 # Audio file upload for practice mode with optional transcription

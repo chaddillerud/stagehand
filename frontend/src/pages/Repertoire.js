@@ -7,6 +7,7 @@ import {repertoireRows,filterRepertoire,profileDraft,statusLabels,readinessLabel
 import {ACTIVE_BAND_KEY,writePreference} from '../home.mjs';
 import {useBandFocus} from '../components/BandFocus';
 import BandArrangementTools from '../components/BandArrangementTools';
+import SongFromLink from "../components/SongFromLink";
 const API = `${process.env.REACT_APP_BACKEND_URL || ''}/api`;
 const inputClass = 'w-full rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-white';
 const buttonClass = 'rounded border border-zinc-700 px-3 py-2 hover:border-amber-400 disabled:opacity-40';
@@ -54,6 +55,7 @@ export default function Repertoire(){
   const focus=useBandFocus();
   const [data,setData]=useState({songs:[],bands:[],setlists:[],gigs:[],rehearsals:[]}),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [view,setView]=useState('current'),[query,setQuery]=useState(''),[readiness,setReadiness]=useState(''),[sort,setSort]=useState('name'),[editing,setEditing]=useState(''),[dirty,setDirty]=useState(false);
+  const [linkOpen,setLinkOpen]=useState(false);
   const [selected,setSelected]=useState([]),[bulkBand,setBulkBand]=useState(''),[bulkTag,setBulkTag]=useState(''),[busy,setBusy]=useState(false);
   const bandId=focus.id;
   const load=async signal=>{const get=p=>axios.get(API+p,{signal}).then(r=>r.data);const [songs,setlists,w,rehearsals]=await Promise.all([get('/songs'),get('/setlists'),get('/gig-management'),get('/rehearsals')]);if(!signal?.aborted)setData({songs,setlists,bands:w.bands||[],gigs:w.gigs||[],rehearsals});};
@@ -74,7 +76,8 @@ export default function Repertoire(){
   if(loading)return <main className="p-6" role="status">Loading repertoire…</main>;
   if(error)return <main className="p-6 space-y-2"><p role="alert">{error}</p><button className={buttonClass} onClick={()=>window.location.reload()}>Retry</button></main>;
   const duplicates=duplicateGroups(current.map(r=>r.song));
-  return <main className="max-w-7xl mx-auto p-4 md:p-6 text-zinc-100 space-y-4"><header className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-3xl font-bold">Repertoire</h1><p className="text-sm text-zinc-400">What can this band play? Organize songs without duplicating the music.</p></div><div className="flex gap-2 flex-wrap"><a className={buttonClass} href="/songs">Master song library</a><a className={buttonClass} href="/setlist/new">Create setlist</a></div></header>
+  return <main className="max-w-7xl mx-auto p-4 md:p-6 text-zinc-100 space-y-4"><header className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-3xl font-bold">Repertoire</h1><p className="text-sm text-zinc-400">What can this band play? Organize songs without duplicating the music.</p></div><div className="flex gap-2 flex-wrap">{band&&<button className={buttonClass} disabled={busy} onClick={()=>setLinkOpen(true)}>Add from link</button>}<a className={buttonClass} href="/songs">Master song library</a><a className={buttonClass} href="/setlist/new">Create setlist</a></div></header>
+    {linkOpen&&band&&<SongFromLink bandId={band.id} bandName={band.name} requireBand onClose={()=>setLinkOpen(false)} onDone={({song})=>{updateSong(song);setLinkOpen(false);}}/>}
     <label className="block text-sm max-w-md">Band<select className={inputClass} value={bandId} disabled={!!focus.id||busy} onChange={e=>switchBand(e.target.value)}><option value="">Choose a band</option>{data.bands.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
     {!band?<p className="border border-zinc-800 rounded p-4 text-zinc-400">Choose a band to set the global focus and view its repertoire and actual history. To create a band, use <a href="/backup" className="text-amber-300 underline">Settings</a>. Songs contains the master music library.</p>:<>
     <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm border-y border-zinc-800 py-3"><span><strong>{current.length}</strong> current</span><span><strong>{current.filter(r=>r.readiness==='gig-ready').length}</strong> gig-ready</span><span><strong>{current.filter(r=>r.readiness==='needs-work').length}</strong> need work</span><span><strong>{current.filter(r=>r.readiness==='unrated').length}</strong> unrated</span><span><strong>{inactive.length}</strong> inactive</span></div>
