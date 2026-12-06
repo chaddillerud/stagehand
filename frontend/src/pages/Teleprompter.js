@@ -19,7 +19,7 @@ import {isScroll,scrollElement} from "../pedals.mjs";
 import {scrollFrameSeconds,songScrollSpeed} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
-import YouTubeTrack, {youtubeIdFromEmbed} from "../components/YouTubeTrack";
+import YouTubeTrack, {youtubeIdFromUrl} from "../components/YouTubeTrack";
 import {
   Play,
   Pause,
@@ -80,9 +80,9 @@ export default function Teleprompter() {
   const [stageMargin,setStageMargin]=useState(()=>Number(readPreference('stageMargin','24',['12','24','48','72'])));
   const [practiceMode, setPracticeMode] = useState(false); // Practice mode with audio playback
   const [audioMuted, setAudioMuted] = useState(false);
-  // Songs whose recording file failed to load this session; Practice Mode then uses the song's YouTube link.
-  const [brokenAudio, setBrokenAudio] = useState({});
-  const trackOf = (song) => song?.audio_file && !brokenAudio[song.id] ? 'file' : youtubeIdFromEmbed(song?.listen_embed) ? 'link' : '';
+  // Songs whose recording file is missing (reported by the server, or failed to load): Practice Mode uses the YouTube link.
+  const [missingAudio, setMissingAudio] = useState({});
+  const trackOf = (song) => song?.audio_file && !missingAudio[song.id] ? 'file' : youtubeIdFromUrl(song?.source_url) ? 'link' : '';
   const [clickTrackEnabled, setClickTrackEnabled] = useState(false); // Click track / metronome
   const [clickSoundMuted, setClickSoundMuted] = useState(false); // Mute sound but keep visual pulse
   const [clickSound, setClickSound] = useState('click'); // Sound type: click, woodblock, cowbell, tambo
@@ -126,6 +126,7 @@ export default function Teleprompter() {
       const { data } = await axios.get(`${API}/setlists/${setlistId}/performance`, { signal, timeout: 15000 });
       if (signal?.aborted) return;
       const orderedSongs = data.songs;
+      setMissingAudio(Object.fromEntries((data.missing_audio || []).map(id => [id, true])));
       // Survives refresh and browser/device restart; the musician is told about any non-obvious resume.
       const restored = restoreOnlineIndex(orderedSongs, readPosition(`stagehand.session.${setlistId}`));
       setCurrentIndex(restored.index);
@@ -431,9 +432,9 @@ export default function Teleprompter() {
     if (isPlaying) {
       audioRef.current.play().catch(() => {});
     }
-    // trackOf changes with brokenAudio: a missing file switches to the link, which should keep playing.
+    // trackOf changes with missingAudio: a missing file switches to the link, which should keep playing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentIndex, practiceMode, songs, isPlaying, brokenAudio]);
+  }, [currentIndex, practiceMode, songs, isPlaying, missingAudio]);
 
   // Count songs with audio for practice mode indicator
   const songsWithAudio = songs.filter(s => trackOf(s)).length;
@@ -1809,9 +1810,8 @@ export default function Teleprompter() {
                       src={`${API}/audio/${encodeURIComponent(currentSong.audio_file)}`}
                       onError={() => {
                         const id = currentSong.id;
-                        setBrokenAudio(old => ({ ...old, [id]: true }));
-                        if (youtubeIdFromEmbed(currentSong.listen_embed)) toast.warning(`"${currentSong.name}": recording file missing, playing its YouTube link instead.`);
-                        else toast.error(`"${currentSong.name}": recording file missing. Add a recording or YouTube link on the song's Audio tab.`);
+                        setMissingAudio(old => ({ ...old, [id]: true }));
+                        if (!youtubeIdFromUrl(currentSong.source_url)) toast.error(`"${currentSong.name}": the recording could not be loaded. Fix it on the song's Audio tab.`);
                       }}
                       muted={audioMuted}
                       onEnded={() => {
@@ -1841,7 +1841,7 @@ export default function Teleprompter() {
                     <YouTubeTrack
                       key={currentSong.id}
                       ref={audioRef}
-                      videoId={youtubeIdFromEmbed(currentSong.listen_embed)}
+                      videoId={youtubeIdFromUrl(currentSong.source_url)}
                       title={`${currentSong.name} on YouTube`}
                       muted={audioMuted}
                       onEnded={() => { if (currentIndex < songs.length - 1) next(); }}

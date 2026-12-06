@@ -48,7 +48,7 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
         <h3 id="song-from-link-title" className="text-2xl font-oswald font-bold uppercase flex items-center gap-2">
           <Link2 size={22} strokeWidth={2} /> Add from link
         </h3>
-        <p className="text-zinc-400 text-sm">Paste a Bandcamp track or YouTube video link. Title, artist and length are filled in, plus album, credits and any published lyrics from Bandcamp. The song keeps the link so you can listen from its page.</p>
+        <p className="text-zinc-400 text-sm">Paste a Bandcamp track or YouTube video link. Title, artist and length are filled in (plus album, credits and any published lyrics from Bandcamp), and the link becomes the song's practice track.</p>
         <input
           data-testid="song-link-input"
           type="url"
@@ -69,11 +69,11 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
         )}
         {requireBand && <p className="text-sm text-zinc-300">The song goes in your library and in {bandName}'s repertoire.</p>}
         {youtube ? (
-          <p className="text-xs text-zinc-500">YouTube links add the song's details and link only. For practice audio and draft chords, use From Audio with your own recording.</p>
+          <p className="text-xs text-zinc-500">The YouTube video becomes the practice track: Practice Mode plays it from YouTube (needs internet).</p>
         ) : (
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={audio} onChange={(e) => setAudio(e.target.checked)} disabled={busy} />
-            <span>Bandcamp: keep the recording as practice audio and draft chords, key and tempo from it <span className="text-zinc-500">(takes up to a few minutes)</span></span>
+            <span>Save the Bandcamp recording as the practice track (MP3, works offline) and draft chords, key and tempo from it <span className="text-zinc-500">(takes up to a few minutes)</span></span>
           </label>
         )}
         <div className="flex justify-end gap-2">

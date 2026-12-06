@@ -27,8 +27,9 @@ export function blockedMessage(code) {
   return "YouTube could not play this video here. Try another link.";
 }
 
-export function youtubeIdFromEmbed(embed) {
-  const found = /^https:\/\/www\.youtube-nocookie\.com\/embed\/([A-Za-z0-9_-]{11})$/.exec(embed || "");
+// Songs store YouTube links in one form: https://www.youtube.com/watch?v=<id> (the server normalizes them).
+export function youtubeIdFromUrl(url) {
+  const found = /^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(url || "");
   return found ? found[1] : "";
 }
 

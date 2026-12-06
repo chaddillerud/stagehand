@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Mic, Link2, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 import {useBandFocus} from "../components/BandFocus";
@@ -22,6 +22,7 @@ export default function Dashboard() {
   const [showAudioSongModal, setShowAudioSongModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showLinkModal, setShowLinkModal] = useState(false);
+  const [missingAudio, setMissingAudio] = useState(() => new Set());
   const [audioFile, setAudioFile] = useState(null);
   const [isCreatingFromAudio, setIsCreatingFromAudio] = useState(false);
   // null = default choice (the matching song that has lyrics, if any); '' = create a new song.
@@ -63,8 +64,9 @@ export default function Dashboard() {
 
   const loadData = async () => {
     try {
-      const songsRes = await axios.get(`${API}/songs`);
+      const [songsRes, statusRes] = await Promise.all([axios.get(`${API}/songs`), axios.get(`${API}/song-audio-status`).catch(() => ({ data: { missing: [] } }))]);
       setSongs(songsRes.data);
+      setMissingAudio(new Set(statusRes.data.missing || []));
       setLoading(false);
     } catch (error) {
       console.error("Error loading data:", error);
@@ -288,16 +290,7 @@ export default function Dashboard() {
                 className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
               >
                 <Mic size={18} strokeWidth={2} />
-                From Audio
-              </button>
-              <button
-                data-testid="create-song-from-link-btn"
-                onClick={() => setShowLinkModal(true)}
-                title="Add a song from a Bandcamp or YouTube link"
-                className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm"
-              >
-                <Link2 size={18} strokeWidth={2} />
-                From Link
+                From Recording
               </button>
               <button
                 data-testid="create-song-btn"
@@ -323,7 +316,7 @@ export default function Dashboard() {
                 <thead className="bg-zinc-900 text-zinc-400"><tr>{[['name','Title'],['artist','Artist'],['key','Key'],['tempo','BPM'],['duration','Length'],['audio','Audio']].map(([key,label])=><th key={key} scope="col" className="px-3 py-2" aria-sort={sort.key===key?(sort.dir===1?'ascending':'descending'):'none'}><button className="hover:text-amber-300" onClick={()=>sortBy(key)}>{label}{sort.key===key?(sort.dir===1?' ↑':' ↓'):''}</button></th>)}<th scope="col" className="px-3 py-2 text-right">Actions</th></tr></thead>
                 <tbody className="divide-y divide-zinc-800">{filteredSongs.map(song=><tr key={song.id} data-testid={`song-card-${song.id}`} className="hover:bg-zinc-900/60">
                   <td className="px-3 py-2 min-w-[11rem] whitespace-normal"><a href={`/song/${encodeURIComponent(song.id)}`} className="font-semibold text-white hover:text-amber-300">{song.name}</a></td>
-                  <td className="px-3 py-2 whitespace-normal text-zinc-400">{song.artist||'—'}</td><td className="px-3 py-2 font-mono">{song.key||'—'}</td><td className="px-3 py-2 font-mono">{song.tempo||'—'}</td><td className="px-3 py-2 font-mono">{song.duration||'—'}</td><td className="px-3 py-2">{song.audio_file?<span title="Has practice recording" className="text-emerald-400">♪</span>:'—'}</td>
+                  <td className="px-3 py-2 whitespace-normal text-zinc-400">{song.artist||'—'}</td><td className="px-3 py-2 font-mono">{song.key||'—'}</td><td className="px-3 py-2 font-mono">{song.tempo||'—'}</td><td className="px-3 py-2 font-mono">{song.duration||'—'}</td><td className="px-3 py-2">{song.audio_file&&!missingAudio.has(song.id)?<span title="Practice recording" className="text-emerald-400">♪</span>:/^https:\/\/www\.youtube\.com\/watch\?v=/.test(song.source_url||'')?<span title="Practice Mode plays the YouTube link" className="text-emerald-400 text-xs">YouTube</span>:song.audio_file?<span title="The recording file is missing. Open the song's Audio tab." className="text-red-400 text-xs">missing</span>:'—'}</td>
                   <td className="px-3 py-2"><div className="flex justify-end gap-1"><button data-testid={`duplicate-song-${song.id}`} onClick={()=>duplicateSong(song)} aria-label={`Duplicate ${song.name}`} title="Duplicate" className="p-2 text-zinc-400 hover:text-amber-300"><Copy size={17}/></button><button data-testid={`delete-song-${song.id}`} onClick={()=>deleteSong(song.id,song.name)} aria-label={`Delete ${song.name}`} title="Delete" className="p-2 text-zinc-400 hover:text-red-400"><Trash2 size={17}/></button></div></td>
                 </tr>)}</tbody>
               </table>
@@ -348,6 +341,10 @@ export default function Dashboard() {
             <p className="text-zinc-400 text-sm mb-4">
               Choose or drop a recording to create a new song. Lyrics are transcribed and duration extracted. Guitar chords, key and tempo are detected as a draft chord chart — verify them by ear.
             </p>
+            <button type="button" data-testid="audio-modal-use-link" className="text-sm text-amber-300 underline mb-4" disabled={isCreatingFromAudio}
+              onClick={() => { setShowAudioSongModal(false); setAudioFile(null); setShowLinkModal(true); }}>
+              Have a Bandcamp or YouTube link instead?
+            </button>
             <div className="bg-green-900/30 border border-green-600 p-3 rounded-none mb-4">
               <p className="text-green-400 text-xs">
                 ✓ Supports MP3, WAV, M4A, OGG, FLAC (max 50MB)

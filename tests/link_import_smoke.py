@@ -40,6 +40,10 @@ def main():
         code,third=post({'url':TRACK,'band_id':band['id'],'audio':False})
         assert code==200 and not third['created'] and not third['added_to_band'] and third['song']['bands'].count(band['name'])==1
         assert sum(1 for s in request('GET','/api/songs') if s.get('source_url')==TRACK)==1
+        # A Bandcamp link set as the practice track becomes a real MP3 recording on the server.
+        req=urllib.request.Request(BASE+'/api/songs/'+sid+'/practice-link',data=json.dumps({'url':TRACK}).encode(),headers={'Authorization':AUTH,'Content-Type':'application/json'},method='PUT')
+        with OPENER.open(req,timeout=90) as resp: r=json.loads(resp.read())
+        assert r['audio_present'] and r['song']['audio_file'].endswith('.mp3') and sid not in request('GET','/api/song-audio-status')['missing'],r
     finally: request('DELETE','/api/songs/'+sid)
     code,yt=post({'url':'https://youtu.be/NOtrf8Hb8Ag?si=share','audio':True})
     if code==422: print('SKIP live YouTube check: '+yt['detail'])

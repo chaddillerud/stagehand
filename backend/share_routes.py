@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from backup_archive import safe_audio
-from link_import import EMBED_ORIGINS, embed_height, listen_site
+from link_import import site_name, youtube_video
 from member_routes import STYLE, e, path_id
 
 TOKEN = re.compile(r'[A-Za-z0-9_-]{32}\Z')
@@ -23,7 +23,7 @@ AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '
 PUBLIC_HEADERS = {'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer',
                   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow'}
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; "
-       f"frame-src {' '.join(EMBED_ORIGINS)}; "
+       "frame-src https://www.youtube-nocookie.com; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
 CHUNK = 256 * 1024
 
@@ -32,22 +32,15 @@ def share_path(token):
     return '/share/' + token
 
 
-def listen_label(url):
-    if not isinstance(url, str) or not url.startswith('https://'):
+def youtube_player(url, title):
+    """YouTube's player for a song whose practice track is a YouTube link, or ''."""
+    video = youtube_video(url)
+    if not video:
         return ''
-    return listen_site(url) or 'the original site'
-
-
-def player(embed, title):
-    """An official embedded player (YouTube, Bandcamp, Apple Music, Spotify, SoundCloud), or ''."""
-    if not isinstance(embed, str) or not any(embed.startswith(o + '/') for o in EMBED_ORIGINS):
-        return ''
-    height = embed_height(embed)
-    size = f'height:{height}px' if height else 'aspect-ratio:16/9'
-    # The page itself sends no referrer (the token is in its URL); players get the origin only, which YouTube requires.
-    return (f'<iframe src="{e(embed)}" title="{e(title)}" loading="lazy" referrerpolicy="strict-origin" '
-            f'allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
-            f'style="display:block;width:100%;max-width:560px;{size};border:0;border-radius:8px;margin:8px 0"></iframe>')
+    # The page sends no referrer (its URL holds the token); the player gets the origin only, which YouTube requires.
+    return (f'<iframe src="https://www.youtube-nocookie.com/embed/{video}" title="{e(title)}" loading="lazy" '
+            'referrerpolicy="strict-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
+            'style="display:block;width:100%;max-width:560px;aspect-ratio:16/9;border:0;border-radius:8px;margin:8px 0"></iframe>')
 
 
 def parse_range(header, size):
@@ -144,14 +137,11 @@ def build_share_router(db, media_root):
             if has_audio:
                 src = f'{base}/audio/{i}'
                 body += f'<audio controls preload="none" src="{src}"></audio><p><a href="{src}?download=1">Download recording</a></p>'
-            label = listen_label(s.get('source_url'))
-            embedded = player(s.get('listen_embed'), f'{s["name"]} on {label}')
-            if embedded and not has_audio:
-                body += embedded
-            elif embedded:
-                body += f'<details><summary>Original recording on {label}</summary>{embedded}</details>'
-            if label:
-                body += f'<p><a href="{e(s["source_url"])}" target="_blank" rel="noopener noreferrer">Open on {label}</a></p>'
+            site = site_name(s.get('source_url'))
+            if not has_audio:
+                body += youtube_player(s.get('source_url'), f'{s["name"]} on YouTube')
+            if site:
+                body += f'<p><a href="{e(s["source_url"])}" target="_blank" rel="noopener noreferrer">Open on {site}</a></p>'
             for field, title, css in (('chord_chart', 'Chords and lyrics', 'sheet'), ('lyrics', 'Lyrics', 'lyrics')):
                 if s.get(field):
                     body += f'<details><summary>{title}</summary><div class="{css}">{e(s[field])}</div></details>'

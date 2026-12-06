@@ -30,11 +30,18 @@ def main():
     route='/api/setlists/'+sl['id']+'/share'
     try:
         blob=wav();upload(a['id'],blob)
-        # A song without an uploaded recording plays its listen link's official player (no network needed for YouTube).
-        b=request('PUT','/api/songs/'+b['id'],{'source_url':'https://youtu.be/NOtrf8Hb8Ag'})
-        assert b['listen_embed']=='https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag',b
-        request('PUT','/api/songs/'+b['id'],{'source_url':'not a link'},expected=422)
-        assert request('PUT','/api/songs/'+a['id'],{'source_url':'https://example.com/song'})['listen_embed']==''
+        # The practice track from a link: YouTube is stored in one form and plays from YouTube (no network needed here).
+        r=request('PUT','/api/songs/'+b['id']+'/practice-link',{'url':'https://youtu.be/NOtrf8Hb8Ag?si=share'})
+        b=r['song'];assert b['source_url']=='https://www.youtube.com/watch?v=NOtrf8Hb8Ag' and not r['audio_present'] and 'YouTube' in r['message'],r
+        for bad in ('https://open.spotify.com/track/x','https://example.com/song','not a link'):
+            request('PUT','/api/songs/'+b['id']+'/practice-link',{'url':bad},expected=422)
+        assert request('GET','/api/songs/'+b['id'])['source_url']==b['source_url']
+        # A recording whose file is gone is reported, so Practice Mode and the library fall back to the link.
+        c=request('POST','/api/songs',{'name':tag+' Lost recording'},expected=201)
+        request('PUT','/api/songs/'+c['id'],{'audio_file':'gone_'+uuid.uuid4().hex[:8]+'.mp3'})
+        assert c['id'] in request('GET','/api/song-audio-status')['missing'] and a['id'] not in request('GET','/api/song-audio-status')['missing']
+        cleared=request('PUT','/api/songs/'+c['id']+'/practice-link',{'url':''})['song'];assert cleared['source_url']==''
+        request('DELETE','/api/songs/'+c['id'])
         request('POST',route,auth=False,expected=401,raw=True)
         assert request('GET',route)['path']==''
         link=request('POST',route)['path'];assert re.fullmatch(r'/share/[A-Za-z0-9_-]{32}',link),link
@@ -44,7 +51,8 @@ def main():
         assert '&lt;Opener&gt;' in text and '<Opener>' not in text and 'Key G' in text and 'Synthetic Band' in text and 'Line one' in text
         assert text.count('<audio')==1 and link+'/audio/0' in text and 'WWW-Authenticate' not in h
         assert text.count('<iframe')==1 and 'src="https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag"' in text and 'referrerpolicy="strict-origin"' in text
-        assert 'frame-src https://www.youtube-nocookie.com' in h.get('Content-Security-Policy','') and 'Open on YouTube' in text and 'Open on the original site' in text
+        assert 'frame-src https://www.youtube-nocookie.com;' in h.get('Content-Security-Policy','') and text.count('Open on YouTube')==1
+        perf=request('GET','/api/setlists/'+sl['id']+'/performance');assert perf['missing_audio']==[]
         code,h,data=public(link+'/audio/0');assert code==200 and len(data)>0 and h.get('Accept-Ranges')=='bytes'
         size=len(data)
         code,h,part=public(link+'/audio/0',{'Range':'bytes=0-99'})

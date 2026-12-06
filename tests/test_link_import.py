@@ -52,7 +52,7 @@ def test_parse():
     assert d['credits'] == 'Words and music by Nobody\nRecorded somewhere'
     assert d['audio_url'].startswith('https://t4.bcbits.com/') and d['source_url'] == URL
     notes = li.describe(d)
-    assert notes.startswith('Added from ' + URL) and 'Album: Synthetic Album' in notes
+    assert notes == 'Album: Synthetic Album' + chr(10) + 'Words and music by Nobody' + chr(10) + 'Recorded somewhere'
 
 
 def test_parse_untrusted_audio_and_missing():
@@ -103,23 +103,13 @@ def test_youtube_titles():
     assert d['title'] == 'Wagon Wheel'
 
 
-def test_players():
-    assert li.parse_bandcamp(page({**TRACK, 'trackinfo': [{**TRACK['trackinfo'][0], 'id': 3383768254}]}), URL)['track_id'] == '3383768254'
-    cases = {
-        'https://youtu.be/NOtrf8Hb8Ag': 'https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag',
-        'https://music.apple.com/us/album/never-take-the-place/123456?i=789&ls=1': 'https://embed.music.apple.com/us/album/never-take-the-place/123456?i=789',
-        'https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=x': 'https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC',
-        'https://soundcloud.com/some-band/some-song': 'https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fsome-band%2Fsome-song&visual=false&color=%23fbbf24',
-        'https://example.com/song': '', 'http://youtu.be/NOtrf8Hb8Ag': 'https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag', 'https://open.spotify.com/artist/x': '',
-        'https://music.apple.com/us/artist/x/1': '', 'https://soundcloud.com/band': '',
-    }
-    for url, want in cases.items():
-        assert li.embed_for(url) == want, (url, li.embed_for(url))
-    assert li.embed_for(URL) == ''
-    assert li.embed_for(URL, '3383768254').startswith('https://bandcamp.com/EmbeddedPlayer/track=3383768254/')
-    assert li.embed_for(URL, '12/../x') == ''
-    assert li.listen_site('https://open.spotify.com/track/x') == 'Spotify' and li.listen_site('https://example.com') == ''
-    assert li.embed_height(li.embed_for(URL, '1')) == 120 and li.embed_height('https://www.youtube-nocookie.com/embed/x') == 0
+def test_song_links():
+    assert li.youtube_video('https://www.youtube.com/watch?v=NOtrf8Hb8Ag') == 'NOtrf8Hb8Ag'
+    assert li.youtube_video('https://youtu.be/NOtrf8Hb8Ag') == 'NOtrf8Hb8Ag'
+    for other in ('', None, URL, 'https://open.spotify.com/track/x', 'not a link'):
+        assert li.youtube_video(other) == '', other
+    assert li.site_name('https://www.youtube.com/watch?v=NOtrf8Hb8Ag') == 'YouTube' and li.site_name(URL) == 'Bandcamp'
+    assert li.site_name('https://music.apple.com/us/album/x/1') == '' and li.site_name(None) == ''
 
 
 if __name__ == '__main__':

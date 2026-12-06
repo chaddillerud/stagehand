@@ -1,4 +1,4 @@
-"""Add a song from a public song link: a Bandcamp track or a YouTube video.
+"""Song links: a Bandcamp track (its MP3 becomes the practice recording) or a YouTube video (played from YouTube).
 
 Only fixed public hosts are contacted: the track page on bandcamp.com and its
 128 kbps preview stream on bcbits.com; YouTube's oEmbed endpoint and watch page
@@ -139,7 +139,6 @@ def parse_bandcamp(page: str, source_url: str) -> dict:
         'credits': _text(current.get('credits'))[:2000],
         'audio_url': audio_url,
         'source_url': source_url,
-        'track_id': str(track.get('id') or track.get('track_id') or ''),
     }
 
 
@@ -153,10 +152,8 @@ def is_allowed_audio_url(url: str) -> bool:
 
 
 def describe(details: dict) -> str:
-    """Song notes recording where the song came from."""
-    lines = [f"Added from {details['source_url']}"]
-    if details.get('album'):
-        lines.append(f"Album: {details['album']}")
+    """Album and credits for the song's notes (the link itself is kept on the song)."""
+    lines = [f"Album: {details['album']}"] if details.get('album') else []
     if details.get('credits'):
         lines.append(details['credits'])
     return '\n'.join(lines)
@@ -254,76 +251,23 @@ async def download_audio(audio_url: str, sink) -> None:
     await _get(audio_url, AUDIO_MAX_BYTES, sink)
 
 
-# Official embedded players. Apple Music and Spotify play a preview unless the listener is signed in there.
-EMBED_ORIGINS = ('https://www.youtube-nocookie.com', 'https://bandcamp.com', 'https://embed.music.apple.com',
-                 'https://open.spotify.com', 'https://w.soundcloud.com')
-_SPOTIFY = re.compile(r'^/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?/)?(track|album|playlist|episode)/([A-Za-z0-9]{10,40})/?$')
-_APPLE = re.compile(r'^/[a-z]{2}/(album|song|playlist)/[^\s?#]{1,300}$')
-_SOUNDCLOUD = re.compile(r'^/[A-Za-z0-9_-]{1,100}/[A-Za-z0-9_-]{1,200}/?$')
-
-
-def listen_site(url: str) -> str:
-    """'YouTube', 'Bandcamp', 'Apple Music', 'Spotify', 'SoundCloud' or '' for other links."""
-    try:
-        host = (urlsplit(url).hostname or '').lower()
-    except ValueError:
+def youtube_video(url) -> str:
+    """The 11-character video id of a YouTube link (stored songs keep the canonical watch URL), or ''."""
+    if not isinstance(url, str) or not url:
         return ''
-    if host == 'youtu.be' or host in _YOUTUBE_HOSTS:
-        return 'YouTube'
-    if _PAGE_HOST.match(host):
-        return 'Bandcamp'
-    if host == 'music.apple.com':
-        return 'Apple Music'
-    if host == 'open.spotify.com':
-        return 'Spotify'
-    if host in ('soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com'):
-        return 'SoundCloud'
-    return ''
-
-
-def embed_for(url: str, bandcamp_track_id: str = '') -> str:
-    """The official player URL for a listen link, or '' when there is none."""
     try:
         parts, host = _split(url)
     except LinkError:
         return ''
-    if parts.scheme != 'https':
+    return youtube_id(parts, host)
+
+
+def site_name(url) -> str:
+    """'YouTube' or 'Bandcamp' for the links Stagehand supports, else ''."""
+    if youtube_video(url):
+        return 'YouTube'
+    try:
+        normalize_link(url)
+        return 'Bandcamp'
+    except LinkError:
         return ''
-    site = listen_site(url)
-    if site == 'YouTube':
-        video = youtube_id(parts, host)
-        return f'https://www.youtube-nocookie.com/embed/{video}' if video else ''
-    if site == 'Bandcamp':
-        if not re.fullmatch(r'\d{1,20}', bandcamp_track_id or ''):
-            return ''
-        return f'https://bandcamp.com/EmbeddedPlayer/track={bandcamp_track_id}/size=large/bgcol=333333/linkcol=fbbf24/tracklist=false/artwork=small/transparent=true/'
-    if site == 'Apple Music' and _APPLE.match(parts.path):
-        song = re.search(r'(?:^|&)i=(\d{1,20})(?:&|$)', parts.query)
-        return f'https://embed.music.apple.com{parts.path}' + (f'?i={song.group(1)}' if song else '')
-    if site == 'Spotify':
-        found = _SPOTIFY.match(parts.path)
-        return f'https://open.spotify.com/embed/{found.group(1)}/{found.group(2)}' if found else ''
-    if site == 'SoundCloud' and _SOUNDCLOUD.match(parts.path):
-        return 'https://w.soundcloud.com/player/?' + urlencode({'url': f'https://soundcloud.com{parts.path.rstrip("/")}', 'visual': 'false', 'color': '#fbbf24'})
-    return ''
-
-
-def embed_height(embed: str) -> int:
-    for origin, height in (('https://bandcamp.com', 120), ('https://embed.music.apple.com', 175),
-                           ('https://open.spotify.com', 152), ('https://w.soundcloud.com', 166)):
-        if embed.startswith(origin + '/'):
-            return height
-    return 0  # YouTube: 16:9 video
-
-
-async def listen_embed(url: str) -> str:
-    """Player for a listen link; Bandcamp needs one page read for its track number. Never raises."""
-    if not url:
-        return ''
-    if listen_site(url) == 'Bandcamp':
-        try:
-            details = await fetch_details(url)
-        except LinkError:
-            return ''
-        return embed_for(details['source_url'], details.get('track_id', ''))
-    return embed_for(url)

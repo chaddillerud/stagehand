@@ -1,11 +1,10 @@
-import {listenSite,playerHeight} from "../listen.mjs";
-import YouTubeTrack, {youtubeIdFromEmbed} from "../components/YouTubeTrack";
+import PracticeTrack from "../components/PracticeTrack";
 import { useState, useEffect, useRef } from "react";
 import {rememberWork} from "../home.mjs";
 import {useBandFocus} from "../components/BandFocus";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
-import { ArrowLeft, Save, Trash2, Wand2, Upload, Music, X, Loader2, Mic } from "lucide-react";
+import { ArrowLeft, Save, Trash2, Wand2, Music, Loader2, Mic } from "lucide-react";
 import { toast } from "sonner";
 import LyricFormatter from "../components/LyricFormatter";
 import ChordChart from "../components/ChordChart";
@@ -32,18 +31,14 @@ export default function SongEditor() {
   const [duration, setDuration] = useState("");
   const [notes, setNotes] = useState("");
   const [lyrics, setLyrics] = useState("");
-  const [listenLink, setListenLink] = useState("");
-  const [linkProblem, setLinkProblem] = useState("");
   const [section,setSection]=useState(isNew?'details':'music');
   const [loaded,setLoaded]=useState(null);
-  useEffect(() => { setLinkProblem(""); }, [loaded?.listen_embed]);
   const [saving,setSaving]=useState(false);
   const [loadError,setLoadError]=useState(false);
   const [chart,setChart]=useState(''),[chartKey,setChartKey]=useState(''),[tab,setTab]=useState(''),[source,setSource]=useState('');
   const [capo,setCapo]=useState(''),[tuning,setTuning]=useState(''),[display,setDisplay]=useState('lyrics');
   const [pdfOpen,setPdfOpen]=useState(false);
   const [audioFile, setAudioFile] = useState("");
-  const [audioStatus, setAudioStatus] = useState("checking");
   const [loading, setLoading] = useState(!isNew);
   const [showFormatter, setShowFormatter] = useState(false);
   const [uploadingAudio, setUploadingAudio] = useState(false);
@@ -84,8 +79,6 @@ export default function SongEditor() {
       setCapo(song.capo||'');setTuning(song.tuning||'');setDisplay(song.performance_display||'lyrics');
       setName(song.name);
       setArtist(song.artist || "");
-      setListenLink(song.source_url || "");
-      setLinkProblem("");
       setSongKey(song.key || "");
       setTempo(song.tempo || "");
       setDuration(song.duration || "");
@@ -194,7 +187,7 @@ export default function SongEditor() {
     }
   };
 
-  const draft={name,artist,key:songKey,tempo,duration,notes,lyrics,chord_chart:chart,chart_key:chartKey,tab_text:tab,tab_source_url:source,source_url:listenLink.trim(),capo,tuning,performance_display:display};
+  const draft={name,artist,key:songKey,tempo,duration,notes,lyrics,chord_chart:chart,chart_key:chartKey,tab_text:tab,tab_source_url:source,capo,tuning,performance_display:display};
   const dirty=isNew?Object.entries(draft).some(([k,v])=>k==='performance_display'?v!=='lyrics':!!v):!!loaded&&Object.entries(draft).some(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':'')));
   useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
   const saveSong = async (formattedLyrics) => {
@@ -394,148 +387,16 @@ export default function SongEditor() {
 
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-4 grid sm:grid-cols-2 gap-3"><label>Capo (fret)<input className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={30} value={capo} onChange={e=>setCapo(e.target.value)}/></label><label>Tuning<input className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={100} value={tuning} onChange={e=>setTuning(e.target.value)}/></label><p className="text-sm text-zinc-400 sm:col-span-2">Bands: {loaded?.bands?.join(', ')||'Not assigned'} · <a className="text-amber-300" href="/repertoire" target="_blank" rel="noreferrer">Manage repertoire</a></p></div>
           </div>
-          <div hidden={section!=='audio'} className="space-y-6">{isNew&&<p>Save the song before adding a recording.</p>}
-          {/* Practice Track Card */}
-          {!isNew && (
-            <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
-              <h2 className="text-sm font-oswald uppercase tracking-wider text-zinc-500 mb-4 flex items-center gap-2">
-                <Music size={14} className="text-emerald-500" />
-                Practice Track
-              </h2>
-              
-              {audioFile ? (
-                <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-lg p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-emerald-600/20 rounded-lg flex items-center justify-center">
-                        <Music size={20} className="text-emerald-400" />
-                      </div>
-                      <div>
-                        <div className="text-white font-medium text-sm">{audioStatus === 'ready' ? 'Practice track ready' : audioStatus === 'error' ? 'Recording unavailable — replace it, or use a listen link below' : 'Checking recording…'}</div>
-                        <div className="text-xs text-zinc-500 font-mono truncate max-w-xs">{audioFile}</div>
-                      </div>
-                    </div>
-                    <button
-                      data-testid="delete-audio-btn"
-                      onClick={handleDeleteAudio}
-                      className="text-zinc-500 hover:text-red-400 transition-colors p-2 hover:bg-red-500/10 rounded-lg"
-                      title="Remove audio"
-                    >
-                      <X size={18} strokeWidth={1.5} />
-                    </button>
-                  </div>
-                  <audio
-                    controls
-                    className="w-full h-10 rounded"
-                    key={audioFile}
-                    preload="metadata"
-                    onLoadStart={() => setAudioStatus('checking')}
-                    onLoadedMetadata={() => setAudioStatus('ready')}
-                    onError={() => setAudioStatus('error')}
-                    src={`${API}/audio/${encodeURIComponent(audioFile)}`}
-                  >
-                    Your browser does not support the audio element.
-                  </audio>
-                  <input ref={audioInputRef} type="file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*" onChange={handleAudioUpload} className="hidden" id="replace-audio" disabled={uploadingAudio}/>
-                  <label htmlFor="replace-audio" className={`mt-3 inline-block rounded border border-zinc-600 px-3 py-2 text-sm ${uploadingAudio ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}>
-                    {uploadingAudio ? 'Uploading…' : 'Replace practice recording'}
-                  </label>
-                </div>
-              ) : (
-                <div className="border-2 border-dashed border-zinc-800 rounded-lg p-8 text-center hover:border-zinc-700 transition-colors">
-                  <input
-                    ref={audioInputRef}
-                    type="file"
-                    accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*"
-                    onChange={handleAudioUpload}
-                    className="hidden"
-                    id="audio-upload"
-                    data-testid="audio-upload-input"
-                  />
-                  <label
-                    htmlFor="audio-upload"
-                    className={`cursor-pointer flex flex-col items-center gap-3 ${uploadingAudio ? 'pointer-events-none opacity-50' : ''}`}
-                  >
-                    {uploadingAudio ? (
-                      <>
-                        <Loader2 size={32} className="text-amber-400 animate-spin" />
-                        <span className="text-zinc-400 text-sm">Uploading & processing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <div className="w-12 h-12 bg-zinc-800 rounded-lg flex items-center justify-center">
-                          <Upload size={24} className="text-zinc-500" />
-                        </div>
-                        <div>
-                          <span className="text-zinc-300 text-sm block">Drop audio file or click to upload</span>
-                          <span className="text-xs text-zinc-600">MP3, WAV, M4A, OGG, FLAC • Max 50MB</span>
-                        </div>
-                      </>
-                    )}
-                  </label>
-                </div>
-              )}
-              <p className="text-xs text-zinc-600 mt-3">
-                Audio will be available in Practice Mode during teleprompter playback
-              </p>
-            </div>
-          )}
-          {/* Listen link: plays in the song page and on shared set lists when there is no uploaded recording */}
-          {!isNew && (
-              <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
-                <h2 className="text-sm font-oswald uppercase tracking-wider text-zinc-500 mb-1 flex items-center gap-2">
-                  <Music size={14} className="text-amber-400" />
-                  Listen from a link
-                </h2>
-                <p className="text-xs text-zinc-500 mb-3">No recording? Paste a YouTube, Bandcamp, Apple Music, Spotify or SoundCloud link. It plays here and on shared set lists.</p>
-                <label htmlFor="song-listen-link" className="sr-only">Listen link</label>
-                <input
-                  id="song-listen-link"
-                  data-testid="song-listen-link-input"
-                  type="url"
-                  inputMode="url"
-                  value={listenLink}
-                  onChange={(e) => setListenLink(e.target.value)}
-                  placeholder="https://…"
-                  className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
-                />
-                {listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()) && <p className="text-xs text-red-300 mt-1">Use a full https:// link.</p>}
-                {loaded?.source_url && listenLink.trim() === loaded.source_url && (
-                  <div className="mt-2 space-y-1">
-                    {youtubeIdFromEmbed(loaded.listen_embed) ? (
-                      <>
-                        <YouTubeTrack key={loaded.listen_embed} videoId={youtubeIdFromEmbed(loaded.listen_embed)} title={`${loaded.name} on YouTube`}
-                          className="w-full max-w-[560px] aspect-video bg-black rounded-lg overflow-hidden"
-                          onError={(why) => setLinkProblem(why)} />
-                        {linkProblem ? <p data-testid="listen-link-problem" className="text-sm text-red-300">{linkProblem} Practice Mode cannot play this link.</p>
-                          : <p className="text-xs text-emerald-400">Practice Mode plays this link when the song has no recording (needs internet).</p>}
-                      </>
-                    ) : playerHeight(loaded.listen_embed) !== null ? (
-                      <iframe data-testid="song-listen-player" src={loaded.listen_embed} title={`${loaded.name} on ${listenSite(loaded.source_url)}`} loading="lazy"
-                        referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
-                        style={{display:"block",width:"100%",maxWidth:560,border:0,borderRadius:8,...(playerHeight(loaded.listen_embed)?{height:playerHeight(loaded.listen_embed)}:{aspectRatio:"16 / 9"})}} />
-                    ) : (
-                      <p className="text-xs text-zinc-500">No player for this link; open it to listen.</p>
-                    )}
-                    <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
-                      Open on {listenSite(loaded.source_url)}
-                    </a>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-3 mt-2">
-                  {listenLink.trim() !== (loaded?.source_url || "") && (
-                    <button type="button" data-testid="save-listen-link-btn" className="btn-primary rounded px-3 py-2 text-sm" disabled={saving || (!!listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()))} onClick={() => saveSong()}>
-                      {saving ? "Saving…" : listenLink.trim() ? "Save link" : "Remove link"}
-                    </button>
-                  )}
-                  <a className="text-sm text-amber-300 underline" target="_blank" rel="noopener noreferrer"
-                    href={`https://www.youtube.com/results?search_query=${encodeURIComponent([name, artist].filter(Boolean).join(" "))}`}>
-                    Search YouTube for “{[name, artist].filter(Boolean).join(" – ")}”
-                  </a>
-                </div>
-              </div>
-          )}
-
+          <div hidden={section!=='audio'} className="space-y-6">
+            {isNew ? <p>Save the song before adding a practice track.</p> : loaded && (
+              <PracticeTrack song={loaded} audioFile={audioFile} uploading={uploadingAudio} inputRef={audioInputRef}
+                onFile={handleAudioUpload} onRemoveFile={handleDeleteAudio}
+                onSaved={(song) => {
+                  setLoaded(old => ({ ...old, ...song }));
+                  setAudioFile(song.audio_file || "");
+                  if (song.duration !== loaded.duration) setDuration(song.duration || "");
+                }} />
+            )}
           </div>
           <div hidden={section!=='music'} className="space-y-4">
             <div className="rounded-xl border border-zinc-800 p-4 space-y-2"><label className="block">Preferred performance display<select className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2 mt-1" value={display} onChange={e=>setDisplay(e.target.value)}>{DISPLAY_OPTIONS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label><p className="text-xs text-zinc-400">Used automatically in the teleprompter. Prepare offline sets to download their PDF pages. Unavailable formats fall back to saved content.</p></div>

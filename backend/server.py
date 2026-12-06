@@ -72,8 +72,7 @@ class Song(BaseModel):
     time_signature: str = Field(default="", max_length=30)
     readiness: str = Field(default="unrated", max_length=30)
     arrangement_of: str = Field(default="", max_length=100)
-    source_url: str = Field(default="", max_length=2000)  # Listen link: where the song was added from, or one set by hand
-    listen_embed: str = Field(default="", max_length=2000)  # Official player for source_url (server-derived)
+    source_url: str = Field(default="", max_length=2000)  # Song link: Bandcamp track or YouTube video (YouTube plays in Practice Mode)
     lyric_history: List[LyricRevision] = Field(default_factory=list, max_length=10)
     model_config = ConfigDict(extra="ignore")
 
@@ -93,7 +92,6 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
-    source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://[^\s]+$")
     performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: str = Field(default="", max_length=100000)
     tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
@@ -119,7 +117,6 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
-    source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://[^\s]+$")
     performance_display: Optional[str] = Field(default=None, pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: Optional[str] = Field(default=None, max_length=100000)
     tab_source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
@@ -183,8 +180,6 @@ class AudioTranscribeRequest(BaseModel):
 @api_router.post("/songs", response_model=Song, status_code=201)
 async def create_song(input: SongCreate):
     song_dict = input.model_dump(exclude_none=True)
-    if song_dict.get("source_url"):
-        song_dict["listen_embed"] = await link_import.listen_embed(song_dict["source_url"])
     song_obj = Song(**song_dict)
 
     doc = song_obj.model_dump()
@@ -226,11 +221,6 @@ async def update_song(song_id: str, input: SongUpdate):
         raise HTTPException(status_code=404, detail="Song not found")
 
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
-    if "source_url" in update_data:
-        if update_data["source_url"] == song.get("source_url", ""):
-            del update_data["source_url"]
-        else:
-            update_data["listen_embed"] = await link_import.listen_embed(update_data["source_url"])
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
         query = {"id": song_id}
@@ -503,6 +493,81 @@ async def chords_from_audio(song_id: str, apply: bool = False, replace: bool = F
                 pass
 
 
+def audio_present(name) -> bool:
+    """True when the song's recording file is really on the audio volume (48 restored songs point at missing files)."""
+    from backup_archive import safe_audio
+    return bool(name) and safe_audio(name) and (AUDIO_STORAGE_DIR / name).is_file()
+
+
+async def save_link_mp3(song_id: str, audio_url: str):
+    """Download a Bandcamp MP3 as a new practice recording file. Returns (filename, 'm:ss' or '')."""
+    audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}.mp3"
+    audio_path = AUDIO_STORAGE_DIR / audio_filename
+    try:
+        with open(audio_path, "wb") as sink:
+            await link_import.download_audio(audio_url, sink)
+    except BaseException:
+        audio_path.unlink(missing_ok=True)
+        raise
+    length = ""
+    try:
+        seconds = int(AudioFile(str(audio_path)).info.length)
+        length = f"{seconds // 60}:{seconds % 60:02d}"
+    except Exception:
+        pass
+    return audio_filename, length
+
+
+class PracticeLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(default="", max_length=2000)
+
+
+# The song's practice track from a link: Bandcamp becomes a real MP3 recording; YouTube plays from YouTube.
+@api_router.put("/songs/{song_id}/practice-link")
+async def set_practice_link(song_id: str, body: PracticeLink):
+    song = await db.songs.find_one({"id": song_id}, {"_id": 0})
+    if not song:
+        raise HTTPException(status_code=404, detail="Song not found")
+    url = body.url.strip()
+    stamp = datetime.now(timezone.utc).isoformat()
+    update = {"updated_at": stamp}
+    if not url:
+        update["source_url"] = ""
+        message = "Link removed."
+    else:
+        try:
+            kind, canonical = link_import.classify(url)
+        except link_import.LinkError:
+            raise HTTPException(status_code=422, detail="Use a Bandcamp track link or a YouTube video link, or upload the recording. Other sites cannot play in Practice Mode.")
+        update["source_url"] = canonical
+        if kind == "bandcamp":
+            try:
+                details = await link_import.fetch_details(canonical)
+                if not details["audio_url"]:
+                    raise link_import.LinkError("Bandcamp has no playable audio for this track.")
+                filename, length = await save_link_mp3(song_id, details["audio_url"])
+            except link_import.LinkError as e:
+                raise HTTPException(status_code=422, detail=str(e))
+            update["audio_file"] = filename  # The previous file is kept on disk, as for uploads.
+            if length and not (song.get("duration") or "").strip():
+                update["duration"] = length
+            message = "Bandcamp recording saved as this song's practice track."
+        else:
+            message = "YouTube link saved. Practice Mode plays it when the song has no recording (needs internet)."
+    await db.songs.update_one({"id": song_id}, {"$set": update})
+    updated = await db.songs.find_one({"id": song_id}, {"_id": 0})
+    return {"song": Song.model_validate(updated).model_dump(mode="json"), "message": message,
+            "audio_present": audio_present(updated.get("audio_file"))}
+
+
+@api_router.get("/song-audio-status")  # Not under /songs/: that would be read as a song id
+async def audio_status():
+    """Songs whose recording file is missing from the server, so the app can say so and use the YouTube link."""
+    rows = await db.songs.find({"audio_file": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "audio_file": 1}).to_list(length=None)
+    return {"missing": [r["id"] for r in rows if not audio_present(r["audio_file"])]}
+
+
 class LinkImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=2000)
@@ -539,28 +604,19 @@ async def create_song_from_link(request: LinkImportRequest):
     if created:
         song_id = str(uuid.uuid4())
         fields = {"id": song_id, "name": details["title"], "artist": details["artist"], "duration": details["duration"],
-                  "lyrics": details["lyrics"], "notes": link_import.describe(details), "source_url": details["source_url"],
-                  "listen_embed": link_import.embed_for(details["source_url"], details.get("track_id", ""))}
+                  "lyrics": details["lyrics"], "notes": link_import.describe(details), "source_url": details["source_url"]}
         if details["lyrics"]:
             lyrics_source = "bandcamp"
         if request.audio and details["audio_url"]:
-            audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}.mp3"
-            audio_path = AUDIO_STORAGE_DIR / audio_filename
             try:
-                with open(audio_path, "wb") as sink:
-                    await link_import.download_audio(details["audio_url"], sink)
+                audio_filename, audio_length = await save_link_mp3(song_id, details["audio_url"])
                 audio_attached = True
             except link_import.LinkError as e:
                 warnings.append(f"Audio was not added: {e}")
-                audio_path.unlink(missing_ok=True)
             if audio_attached:
+                audio_path = AUDIO_STORAGE_DIR / audio_filename
                 fields["audio_file"] = audio_filename
-                if not fields["duration"]:
-                    try:
-                        info = AudioFile(str(audio_path)).info
-                        fields["duration"] = f"{int(info.length) // 60}:{int(info.length) % 60:02d}"
-                    except Exception:
-                        pass
+                fields["duration"] = fields["duration"] or audio_length
                 (text, words, lines), analysis = await asyncio.gather(transcribe_timed(audio_path, f"new song {song_id}"), detect_chords_in(audio_path))
                 if not fields["lyrics"] and text:
                     fields["lyrics"] = text
@@ -590,6 +646,10 @@ async def create_song_from_link(request: LinkImportRequest):
         song["updated_at"] = song["updated_at"].isoformat()
         await db.songs.insert_one(song)
         song.pop("_id", None)
+    if not created and not song.get("source_url"):
+        # An existing song without a link gets this one (a YouTube link then plays in Practice Mode).
+        await db.songs.update_one({"id": song["id"], "source_url": {"$in": [None, ""]}}, {"$set": {"source_url": details["source_url"]}})
+        song = await db.songs.find_one({"id": song["id"]}, {"_id": 0})
     added_to_band = False
     if band:
         stamp = datetime.now(timezone.utc).isoformat()
@@ -874,6 +934,7 @@ async def get_performance_setlist(setlist_id: str):
         "setlist": SetList.model_validate(setlist),
         "songs": [Song.model_validate(by_id[song_id]) for song_id in ids if song_id in by_id],
         "missing_song_ids": [song_id for song_id in ids if song_id not in by_id],
+        "missing_audio": [r["id"] for r in records if r.get("audio_file") and not audio_present(r["audio_file"])],
     }
 
 
@@ -1147,25 +1208,6 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-async def backfill_listen_players():
-    """Songs given a listen link before players existed (v2.0.9-2.0.11) get one. Safe to repeat; failures are skipped."""
-    try:
-        rows = await db.songs.find({"source_url": {"$regex": "^https://"}, "listen_embed": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "source_url": 1}).to_list(length=500)
-        for row in rows:
-            embed = await link_import.listen_embed(row["source_url"])
-            if embed:
-                await db.songs.update_one({"id": row["id"], "source_url": row["source_url"]}, {"$set": {"listen_embed": embed}})
-        if rows:
-            logger.info(f"Listen players checked for {len(rows)} songs")
-    except Exception as e:
-        logger.warning(f"Listen player backfill skipped: {e}")
-
-
-@app.on_event("startup")
-async def start_listen_backfill():
-    asyncio.create_task(backfill_listen_players())
-
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
