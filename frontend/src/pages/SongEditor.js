@@ -1,3 +1,4 @@
+import {listenSite,playerHeight} from "../listen.mjs";
 import { useState, useEffect, useRef } from "react";
 import {rememberWork} from "../home.mjs";
 import {useBandFocus} from "../components/BandFocus";
@@ -30,6 +31,7 @@ export default function SongEditor() {
   const [duration, setDuration] = useState("");
   const [notes, setNotes] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [listenLink, setListenLink] = useState("");
   const [section,setSection]=useState(isNew?'details':'music');
   const [loaded,setLoaded]=useState(null);
   const [saving,setSaving]=useState(false);
@@ -79,6 +81,7 @@ export default function SongEditor() {
       setCapo(song.capo||'');setTuning(song.tuning||'');setDisplay(song.performance_display||'lyrics');
       setName(song.name);
       setArtist(song.artist || "");
+      setListenLink(song.source_url || "");
       setSongKey(song.key || "");
       setTempo(song.tempo || "");
       setDuration(song.duration || "");
@@ -187,7 +190,7 @@ export default function SongEditor() {
     }
   };
 
-  const draft={name,artist,key:songKey,tempo,duration,notes,lyrics,chord_chart:chart,chart_key:chartKey,tab_text:tab,tab_source_url:source,capo,tuning,performance_display:display};
+  const draft={name,artist,key:songKey,tempo,duration,notes,lyrics,chord_chart:chart,chart_key:chartKey,tab_text:tab,tab_source_url:source,source_url:listenLink.trim(),capo,tuning,performance_display:display};
   const dirty=isNew?Object.entries(draft).some(([k,v])=>k==='performance_display'?v!=='lyrics':!!v):!!loaded&&Object.entries(draft).some(([k,v])=>v!==(loaded[k]??(k==='performance_display'?'lyrics':'')));
   useEffect(()=>{if(!dirty)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty]);
   const saveSong = async (formattedLyrics) => {
@@ -323,11 +326,38 @@ export default function SongEditor() {
                   className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
                 />
               </div>
-              {/^https:\/\//.test(loaded?.source_url||'') && (
-                <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
-                  Listen on {/youtube\.com/.test(loaded.source_url) ? "YouTube" : /bandcamp\.com/.test(loaded.source_url) ? "Bandcamp" : "the original site"}
-                </a>
-              )}
+              {/* Listen link: plays in the song page and on shared set lists when there is no uploaded recording */}
+              <div>
+                <label htmlFor="song-listen-link" className="block text-xs font-medium text-zinc-400 mb-2">
+                  Listen link <span className="text-zinc-600">(YouTube, Bandcamp, Apple Music, Spotify, SoundCloud…)</span>
+                </label>
+                <input
+                  id="song-listen-link"
+                  data-testid="song-listen-link-input"
+                  type="url"
+                  inputMode="url"
+                  value={listenLink}
+                  onChange={(e) => setListenLink(e.target.value)}
+                  placeholder="https://…"
+                  className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
+                />
+                {listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()) && <p className="text-xs text-red-300 mt-1">Use a full https:// link.</p>}
+                {loaded?.source_url && listenLink.trim() === loaded.source_url && (
+                  <div className="mt-2 space-y-1">
+                    {playerHeight(loaded.listen_embed) !== null ? (
+                      <iframe data-testid="song-listen-player" src={loaded.listen_embed} title={`${loaded.name} on ${listenSite(loaded.source_url)}`} loading="lazy"
+                        referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
+                        style={{display:"block",width:"100%",maxWidth:560,border:0,borderRadius:8,...(playerHeight(loaded.listen_embed)?{height:playerHeight(loaded.listen_embed)}:{aspectRatio:"16 / 9"})}} />
+                    ) : (
+                      <p className="text-xs text-zinc-500">No player for this link; open it to listen.</p>
+                    )}
+                    <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
+                      Open on {listenSite(loaded.source_url)}
+                    </a>
+                  </div>
+                )}
+                {listenLink.trim() !== (loaded?.source_url || "") && listenLink.trim() && <p className="text-xs text-zinc-500 mt-1">Save to load the player.</p>}
+              </div>
 
               {/* Key, Tempo, Duration */}
               <div className="grid grid-cols-3 gap-4">

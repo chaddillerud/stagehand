@@ -30,6 +30,11 @@ def main():
     route='/api/setlists/'+sl['id']+'/share'
     try:
         blob=wav();upload(a['id'],blob)
+        # A song without an uploaded recording plays its listen link's official player (no network needed for YouTube).
+        b=request('PUT','/api/songs/'+b['id'],{'source_url':'https://youtu.be/NOtrf8Hb8Ag'})
+        assert b['listen_embed']=='https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag',b
+        request('PUT','/api/songs/'+b['id'],{'source_url':'not a link'},expected=422)
+        assert request('PUT','/api/songs/'+a['id'],{'source_url':'https://example.com/song'})['listen_embed']==''
         request('POST',route,auth=False,expected=401,raw=True)
         assert request('GET',route)['path']==''
         link=request('POST',route)['path'];assert re.fullmatch(r'/share/[A-Za-z0-9_-]{32}',link),link
@@ -38,6 +43,8 @@ def main():
         assert code==200 and h.get('Referrer-Policy')=='no-referrer' and 'noindex' in h.get('X-Robots-Tag',''),(code,h)
         assert '&lt;Opener&gt;' in text and '<Opener>' not in text and 'Key G' in text and 'Synthetic Band' in text and 'Line one' in text
         assert text.count('<audio')==1 and link+'/audio/0' in text and 'WWW-Authenticate' not in h
+        assert text.count('<iframe')==1 and 'src="https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag"' in text and 'referrerpolicy="strict-origin"' in text
+        assert 'frame-src https://www.youtube-nocookie.com' in h.get('Content-Security-Policy','') and 'Open on YouTube' in text and 'Open on the original site' in text
         code,h,data=public(link+'/audio/0');assert code==200 and len(data)>0 and h.get('Accept-Ranges')=='bytes'
         size=len(data)
         code,h,part=public(link+'/audio/0',{'Range':'bytes=0-99'})

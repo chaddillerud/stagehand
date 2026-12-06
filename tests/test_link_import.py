@@ -103,6 +103,25 @@ def test_youtube_titles():
     assert d['title'] == 'Wagon Wheel'
 
 
+def test_players():
+    assert li.parse_bandcamp(page({**TRACK, 'trackinfo': [{**TRACK['trackinfo'][0], 'id': 3383768254}]}), URL)['track_id'] == '3383768254'
+    cases = {
+        'https://youtu.be/NOtrf8Hb8Ag': 'https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag',
+        'https://music.apple.com/us/album/never-take-the-place/123456?i=789&ls=1': 'https://embed.music.apple.com/us/album/never-take-the-place/123456?i=789',
+        'https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=x': 'https://open.spotify.com/embed/track/4uLU6hMCjMI75M1A2tKUQC',
+        'https://soundcloud.com/some-band/some-song': 'https://w.soundcloud.com/player/?url=https%3A%2F%2Fsoundcloud.com%2Fsome-band%2Fsome-song&visual=false&color=%23fbbf24',
+        'https://example.com/song': '', 'http://youtu.be/NOtrf8Hb8Ag': 'https://www.youtube-nocookie.com/embed/NOtrf8Hb8Ag', 'https://open.spotify.com/artist/x': '',
+        'https://music.apple.com/us/artist/x/1': '', 'https://soundcloud.com/band': '',
+    }
+    for url, want in cases.items():
+        assert li.embed_for(url) == want, (url, li.embed_for(url))
+    assert li.embed_for(URL) == ''
+    assert li.embed_for(URL, '3383768254').startswith('https://bandcamp.com/EmbeddedPlayer/track=3383768254/')
+    assert li.embed_for(URL, '12/../x') == ''
+    assert li.listen_site('https://open.spotify.com/track/x') == 'Spotify' and li.listen_site('https://example.com') == ''
+    assert li.embed_height(li.embed_for(URL, '1')) == 120 and li.embed_height('https://www.youtube-nocookie.com/embed/x') == 0
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

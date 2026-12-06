@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from backup_archive import safe_audio
+from link_import import EMBED_ORIGINS, embed_height, listen_site
 from member_routes import STYLE, e, path_id
 
 TOKEN = re.compile(r'[A-Za-z0-9_-]{32}\Z')
@@ -22,8 +23,8 @@ AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '
 PUBLIC_HEADERS = {'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer',
                   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow'}
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; "
+       f"frame-src {' '.join(EMBED_ORIGINS)}; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
-LISTEN_SITES = (('youtube.com', 'YouTube'), ('youtu.be', 'YouTube'), ('bandcamp.com', 'Bandcamp'))
 CHUNK = 256 * 1024
 
 
@@ -34,8 +35,19 @@ def share_path(token):
 def listen_label(url):
     if not isinstance(url, str) or not url.startswith('https://'):
         return ''
-    host = url.split('/')[2].lower() if url.count('/') >= 2 else ''
-    return next((name for site, name in LISTEN_SITES if host == site or host.endswith('.' + site)), '')
+    return listen_site(url) or 'the original site'
+
+
+def player(embed, title):
+    """An official embedded player (YouTube, Bandcamp, Apple Music, Spotify, SoundCloud), or ''."""
+    if not isinstance(embed, str) or not any(embed.startswith(o + '/') for o in EMBED_ORIGINS):
+        return ''
+    height = embed_height(embed)
+    size = f'height:{height}px' if height else 'aspect-ratio:16/9'
+    # The page itself sends no referrer (the token is in its URL); players get the origin only, which YouTube requires.
+    return (f'<iframe src="{e(embed)}" title="{e(title)}" loading="lazy" referrerpolicy="strict-origin" '
+            f'allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
+            f'style="display:block;width:100%;max-width:560px;{size};border:0;border-radius:8px;margin:8px 0"></iframe>')
 
 
 def parse_range(header, size):
@@ -128,12 +140,18 @@ def build_share_router(db, media_root):
             details = [s.get('artist'), f'Key {s["key"]}' if s.get('key') else '', f'{s["tempo"]} BPM' if s.get('tempo') else '',
                        s.get('duration'), f'Capo {s["capo"]}' if s.get('capo') else '', s.get('tuning')]
             body += f'<section id="song-{i + 1}"><h2>{i + 1}. {e(s["name"])}</h2><p class="muted">{" · ".join(e(d) for d in details if d)}</p>'
-            if safe_audio(s.get('audio_file')) and (media_root / s['audio_file']).is_file():
+            has_audio = safe_audio(s.get('audio_file')) and (media_root / s['audio_file']).is_file()
+            if has_audio:
                 src = f'{base}/audio/{i}'
                 body += f'<audio controls preload="none" src="{src}"></audio><p><a href="{src}?download=1">Download recording</a></p>'
             label = listen_label(s.get('source_url'))
+            embedded = player(s.get('listen_embed'), f'{s["name"]} on {label}')
+            if embedded and not has_audio:
+                body += embedded
+            elif embedded:
+                body += f'<details><summary>Original recording on {label}</summary>{embedded}</details>'
             if label:
-                body += f'<p><a href="{e(s["source_url"])}" target="_blank" rel="noopener noreferrer">Listen on {label}</a></p>'
+                body += f'<p><a href="{e(s["source_url"])}" target="_blank" rel="noopener noreferrer">Open on {label}</a></p>'
             for field, title, css in (('chord_chart', 'Chords and lyrics', 'sheet'), ('lyrics', 'Lyrics', 'lyrics')):
                 if s.get(field):
                     body += f'<details><summary>{title}</summary><div class="{css}">{e(s[field])}</div></details>'

@@ -72,7 +72,8 @@ class Song(BaseModel):
     time_signature: str = Field(default="", max_length=30)
     readiness: str = Field(default="unrated", max_length=30)
     arrangement_of: str = Field(default="", max_length=100)
-    source_url: str = Field(default="", max_length=2000)  # Where the song was added from (e.g. a Bandcamp track)
+    source_url: str = Field(default="", max_length=2000)  # Listen link: where the song was added from, or one set by hand
+    listen_embed: str = Field(default="", max_length=2000)  # Official player for source_url (server-derived)
     lyric_history: List[LyricRevision] = Field(default_factory=list, max_length=10)
     model_config = ConfigDict(extra="ignore")
 
@@ -92,6 +93,7 @@ class Song(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class SongCreate(BaseModel):
+    source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://[^\s]+$")
     performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: str = Field(default="", max_length=100000)
     tab_source_url: str = Field(default="", max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
@@ -117,6 +119,7 @@ class SongCreate(BaseModel):
     auto_scroll: Optional[bool] = True
 
 class SongUpdate(BaseModel):
+    source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://[^\s]+$")
     performance_display: Optional[str] = Field(default=None, pattern=r"^(auto|lyrics|chart|pdf|tab)$")
     tab_text: Optional[str] = Field(default=None, max_length=100000)
     tab_source_url: Optional[str] = Field(default=None, max_length=2000, pattern=r"^$|^https://(?:[A-Za-z0-9-]+\.)*ultimate-guitar\.com(?:/[^\s]*)?$")
@@ -180,6 +183,8 @@ class AudioTranscribeRequest(BaseModel):
 @api_router.post("/songs", response_model=Song, status_code=201)
 async def create_song(input: SongCreate):
     song_dict = input.model_dump(exclude_none=True)
+    if song_dict.get("source_url"):
+        song_dict["listen_embed"] = await link_import.listen_embed(song_dict["source_url"])
     song_obj = Song(**song_dict)
 
     doc = song_obj.model_dump()
@@ -221,6 +226,11 @@ async def update_song(song_id: str, input: SongUpdate):
         raise HTTPException(status_code=404, detail="Song not found")
 
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
+    if "source_url" in update_data:
+        if update_data["source_url"] == song.get("source_url", ""):
+            del update_data["source_url"]
+        else:
+            update_data["listen_embed"] = await link_import.listen_embed(update_data["source_url"])
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
         query = {"id": song_id}
@@ -529,7 +539,8 @@ async def create_song_from_link(request: LinkImportRequest):
     if created:
         song_id = str(uuid.uuid4())
         fields = {"id": song_id, "name": details["title"], "artist": details["artist"], "duration": details["duration"],
-                  "lyrics": details["lyrics"], "notes": link_import.describe(details), "source_url": details["source_url"]}
+                  "lyrics": details["lyrics"], "notes": link_import.describe(details), "source_url": details["source_url"],
+                  "listen_embed": link_import.embed_for(details["source_url"], details.get("track_id", ""))}
         if details["lyrics"]:
             lyrics_source = "bandcamp"
         if request.audio and details["audio_url"]:
@@ -1136,6 +1147,25 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+async def backfill_listen_players():
+    """Songs given a listen link before players existed (v2.0.9-2.0.11) get one. Safe to repeat; failures are skipped."""
+    try:
+        rows = await db.songs.find({"source_url": {"$regex": "^https://"}, "listen_embed": {"$in": [None, ""]}}, {"_id": 0, "id": 1, "source_url": 1}).to_list(length=500)
+        for row in rows:
+            embed = await link_import.listen_embed(row["source_url"])
+            if embed:
+                await db.songs.update_one({"id": row["id"], "source_url": row["source_url"]}, {"$set": {"listen_embed": embed}})
+        if rows:
+            logger.info(f"Listen players checked for {len(rows)} songs")
+    except Exception as e:
+        logger.warning(f"Listen player backfill skipped: {e}")
+
+
+@app.on_event("startup")
+async def start_listen_backfill():
+    asyncio.create_task(backfill_listen_players())
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
