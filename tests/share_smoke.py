@@ -18,8 +18,8 @@ def public(path,headers=None,method='GET'):
     """No owner credentials: exactly what someone holding the link gets."""
     req=urllib.request.Request(BASE+path,headers=headers or {},method=method)
     try:
-        with OPENER.open(req,timeout=15) as r: return r.status,dict(r.headers),r.read()
-    except urllib.error.HTTPError as r: return r.code,dict(r.headers),r.read()
+        with OPENER.open(req,timeout=15) as r: return r.status,r.headers,r.read()
+    except urllib.error.HTTPError as r: return r.code,r.headers,r.read()
 
 def main():
     verify_target();wait_ready()
