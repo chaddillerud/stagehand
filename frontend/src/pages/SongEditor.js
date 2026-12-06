@@ -326,39 +326,6 @@ export default function SongEditor() {
                   className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
                 />
               </div>
-              {/* Listen link: plays in the song page and on shared set lists when there is no uploaded recording */}
-              <div>
-                <label htmlFor="song-listen-link" className="block text-xs font-medium text-zinc-400 mb-2">
-                  Listen link <span className="text-zinc-600">(YouTube, Bandcamp, Apple Music, Spotify, SoundCloud…)</span>
-                </label>
-                <input
-                  id="song-listen-link"
-                  data-testid="song-listen-link-input"
-                  type="url"
-                  inputMode="url"
-                  value={listenLink}
-                  onChange={(e) => setListenLink(e.target.value)}
-                  placeholder="https://…"
-                  className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
-                />
-                {listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()) && <p className="text-xs text-red-300 mt-1">Use a full https:// link.</p>}
-                {loaded?.source_url && listenLink.trim() === loaded.source_url && (
-                  <div className="mt-2 space-y-1">
-                    {playerHeight(loaded.listen_embed) !== null ? (
-                      <iframe data-testid="song-listen-player" src={loaded.listen_embed} title={`${loaded.name} on ${listenSite(loaded.source_url)}`} loading="lazy"
-                        referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
-                        style={{display:"block",width:"100%",maxWidth:560,border:0,borderRadius:8,...(playerHeight(loaded.listen_embed)?{height:playerHeight(loaded.listen_embed)}:{aspectRatio:"16 / 9"})}} />
-                    ) : (
-                      <p className="text-xs text-zinc-500">No player for this link; open it to listen.</p>
-                    )}
-                    <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
-                      Open on {listenSite(loaded.source_url)}
-                    </a>
-                  </div>
-                )}
-                {listenLink.trim() !== (loaded?.source_url || "") && listenLink.trim() && <p className="text-xs text-zinc-500 mt-1">Save to load the player.</p>}
-              </div>
-
               {/* Key, Tempo, Duration */}
               <div className="grid grid-cols-3 gap-4">
                 <div>
@@ -440,7 +407,7 @@ export default function SongEditor() {
                         <Music size={20} className="text-emerald-400" />
                       </div>
                       <div>
-                        <div className="text-white font-medium text-sm">{audioStatus === 'ready' ? 'Practice track ready' : audioStatus === 'error' ? 'Recording unavailable — replace below' : 'Checking recording…'}</div>
+                        <div className="text-white font-medium text-sm">{audioStatus === 'ready' ? 'Practice track ready' : audioStatus === 'error' ? 'Recording unavailable — replace it, or use a listen link below' : 'Checking recording…'}</div>
                         <div className="text-xs text-zinc-500 font-mono truncate max-w-xs">{audioFile}</div>
                       </div>
                     </div>
@@ -508,6 +475,53 @@ export default function SongEditor() {
                 Audio will be available in Practice Mode during teleprompter playback
               </p>
             </div>
+          )}
+          {/* Listen link: plays in the song page and on shared set lists when there is no uploaded recording */}
+          {!isNew && (
+              <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
+                <h2 className="text-sm font-oswald uppercase tracking-wider text-zinc-500 mb-1 flex items-center gap-2">
+                  <Music size={14} className="text-amber-400" />
+                  Listen from a link
+                </h2>
+                <p className="text-xs text-zinc-500 mb-3">No recording? Paste a YouTube, Bandcamp, Apple Music, Spotify or SoundCloud link. It plays here and on shared set lists.</p>
+                <label htmlFor="song-listen-link" className="sr-only">Listen link</label>
+                <input
+                  id="song-listen-link"
+                  data-testid="song-listen-link-input"
+                  type="url"
+                  inputMode="url"
+                  value={listenLink}
+                  onChange={(e) => setListenLink(e.target.value)}
+                  placeholder="https://…"
+                  className="w-full bg-zinc-950/50 border border-zinc-800 rounded-lg px-4 py-3 text-white placeholder:text-zinc-600 focus:ring-2 focus:ring-amber-500/50 focus:border-amber-500 outline-none transition-all"
+                />
+                {listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()) && <p className="text-xs text-red-300 mt-1">Use a full https:// link.</p>}
+                {loaded?.source_url && listenLink.trim() === loaded.source_url && (
+                  <div className="mt-2 space-y-1">
+                    {playerHeight(loaded.listen_embed) !== null ? (
+                      <iframe data-testid="song-listen-player" src={loaded.listen_embed} title={`${loaded.name} on ${listenSite(loaded.source_url)}`} loading="lazy"
+                        referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen
+                        style={{display:"block",width:"100%",maxWidth:560,border:0,borderRadius:8,...(playerHeight(loaded.listen_embed)?{height:playerHeight(loaded.listen_embed)}:{aspectRatio:"16 / 9"})}} />
+                    ) : (
+                      <p className="text-xs text-zinc-500">No player for this link; open it to listen.</p>
+                    )}
+                    <a data-testid="song-source-link" href={loaded.source_url} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-300 underline">
+                      Open on {listenSite(loaded.source_url)}
+                    </a>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-3 mt-2">
+                  {listenLink.trim() !== (loaded?.source_url || "") && (
+                    <button type="button" data-testid="save-listen-link-btn" className="btn-primary rounded px-3 py-2 text-sm" disabled={saving || (!!listenLink.trim() && !/^https:\/\/\S+$/.test(listenLink.trim()))} onClick={() => saveSong()}>
+                      {saving ? "Saving…" : listenLink.trim() ? "Save link" : "Remove link"}
+                    </button>
+                  )}
+                  <a className="text-sm text-amber-300 underline" target="_blank" rel="noopener noreferrer"
+                    href={`https://www.youtube.com/results?search_query=${encodeURIComponent([name, artist].filter(Boolean).join(" "))}`}>
+                    Search YouTube for “{[name, artist].filter(Boolean).join(" – ")}”
+                  </a>
+                </div>
+              </div>
           )}
 
           </div>
