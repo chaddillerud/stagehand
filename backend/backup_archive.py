@@ -8,6 +8,7 @@ import sys
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
+from song_identity import find_same
 
 COLLECTIONS = ('songs', 'setlists', 'stagehand_bands', 'stagehand_venues', 'stagehand_gigs', 'stagehand_rehearsals')
 SCOPES = {'all': COLLECTIONS, 'library': COLLECTIONS[:2], 'audio': ()}
@@ -206,7 +207,12 @@ def plan_records(library, existing, scope):
         pending[key]=[]; unchanged[key]=0
         for row in library[key]:
             old=by_id.get(row['id'])
-            if old is None: pending[key].append(row)
+            if old is None and key=='songs':
+                # One song per title and artist: a different record of a song already here would be a duplicate.
+                same=find_same(row.get('name'),row.get('artist'),existing[key]+pending[key])
+                if same: conflicts.append({'collection':key,'id':row['id'],'name':row.get('name',''),'reason':'Same title and artist as a song already in the library'})
+                else: pending[key].append(row)
+            elif old is None: pending[key].append(row)
             elif encoded(old)==encoded(row): unchanged[key]+=1
             else: conflicts.append({'collection':key,'id':row['id'],'name':row.get('name',row.get('title',''))})
     return pending,unchanged,conflicts

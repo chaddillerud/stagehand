@@ -12,6 +12,7 @@ import TabView from "../components/TabView";
 import ScoreView from "../components/ScoreView";
 import {DISPLAY_OPTIONS} from "../performanceDisplay.mjs";
 import {normalizeTab} from "../tabs.mjs";
+import { existingSongToast } from "../components/MergeDuplicates";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -204,7 +205,7 @@ export default function SongEditor() {
       const response=isNew?await axios.post(`${API}/songs`,payload):await axios.put(`${API}/songs/${id}`,payload);
       setLoaded(response.data);toast.success(isNew?'Song created!':'Song saved!');
       if(isNew)navigate(`/song/${response.data.id}`);
-    }catch(error){toast.error(typeof error.response?.data?.detail==='string'?error.response.data.detail:error.message||'Failed to save song');}finally{setSaving(false);}
+    }catch(error){existingSongToast(error,navigate,'Failed to save song');}finally{setSaving(false);}
   };
   const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/songs');};
 

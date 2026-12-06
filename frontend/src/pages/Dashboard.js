@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, Copy, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
+import { Plus, Music, Trash2, Upload, Mic, Loader2, Search, HelpCircle, X, Keyboard, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import BuildVersion from "../components/BuildVersion";
 import {useBandFocus} from "../components/BandFocus";
@@ -9,6 +9,7 @@ import {sortSongs} from "../bandScope.mjs";
 import {carriesFiles,pickDroppedAudio} from "../audioDrop.mjs";
 import {matchingSongs} from "../songMatch.mjs";
 import SongFromLink from "../components/SongFromLink";
+import MergeDuplicates, { existingSongToast } from "../components/MergeDuplicates";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -138,7 +139,7 @@ export default function Dashboard() {
       navigate(`/song/${response.data.id}`);
     } catch (error) {
       console.error("Error creating song from audio:", error);
-      toast.error(error.response?.data?.detail || "Failed to create song from audio");
+      existingSongToast(error, navigate, "Failed to create song from audio");
     } finally {
       setIsCreatingFromAudio(false);
     }
@@ -149,33 +150,6 @@ export default function Dashboard() {
 
   const createNewSong = () => {
     navigate("/song/new");
-  };
-
-  const duplicateSong = async (song) => {
-    try {
-      const newSong = {
-        name: `${song.name} (Copy)`,
-        bands: [...new Set([...(song.bands||[]),...(focus.name?[focus.name]:[])])],
-        artist: song.artist || "",
-        key: song.key || "",
-        tempo: song.tempo || "",
-        duration: song.duration || "",
-        notes: song.notes || "",
-        lyrics: song.lyrics || "",
-        chord_chart: song.chord_chart || "",
-        tab_text: song.tab_text || "",
-        tab_source_url: song.tab_source_url || "",
-        chart_key: song.chart_key || "",
-        scroll_speed: song.scroll_speed || 1.0,
-        auto_scroll: song.auto_scroll ?? true
-      };
-      const response = await axios.post(`${API}/songs`, newSong);
-      setSongs([...songs, response.data]);
-      toast.success(`Duplicated "${song.name}"`);
-    } catch (error) {
-      console.error("Error duplicating song:", error);
-      toast.error("Failed to duplicate song");
-    }
   };
 
   const clearAllData = async () => {
@@ -303,6 +277,8 @@ export default function Dashboard() {
             </div>
           </div>
 
+          <MergeDuplicates onMerged={loadData} />
+
           {filteredSongs.length === 0 ? (
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-12 text-center">
               <Music size={48} className="mx-auto mb-4 text-zinc-700" strokeWidth={1.5} />
@@ -317,7 +293,7 @@ export default function Dashboard() {
                 <tbody className="divide-y divide-zinc-800">{filteredSongs.map(song=><tr key={song.id} data-testid={`song-card-${song.id}`} className="hover:bg-zinc-900/60">
                   <td className="px-3 py-2 min-w-[11rem] whitespace-normal"><a href={`/song/${encodeURIComponent(song.id)}`} className="font-semibold text-white hover:text-amber-300">{song.name}</a></td>
                   <td className="px-3 py-2 whitespace-normal text-zinc-400">{song.artist||'—'}</td><td className="px-3 py-2 font-mono">{song.key||'—'}</td><td className="px-3 py-2 font-mono">{song.tempo||'—'}</td><td className="px-3 py-2 font-mono">{song.duration||'—'}</td><td className="px-3 py-2">{song.audio_file&&!missingAudio.has(song.id)?<span title="Practice recording" className="text-emerald-400">♪</span>:/^https:\/\/www\.youtube\.com\/watch\?v=/.test(song.source_url||'')?<span title="Practice Mode plays the YouTube link" className="text-emerald-400 text-xs">YouTube</span>:song.audio_file?<span title="The recording file is missing. Open the song's Audio tab." className="text-red-400 text-xs">missing</span>:'—'}</td>
-                  <td className="px-3 py-2"><div className="flex justify-end gap-1"><button data-testid={`duplicate-song-${song.id}`} onClick={()=>duplicateSong(song)} aria-label={`Duplicate ${song.name}`} title="Duplicate" className="p-2 text-zinc-400 hover:text-amber-300"><Copy size={17}/></button><button data-testid={`delete-song-${song.id}`} onClick={()=>deleteSong(song.id,song.name)} aria-label={`Delete ${song.name}`} title="Delete" className="p-2 text-zinc-400 hover:text-red-400"><Trash2 size={17}/></button></div></td>
+                  <td className="px-3 py-2"><div className="flex justify-end gap-1"><button data-testid={`delete-song-${song.id}`} onClick={()=>deleteSong(song.id,song.name)} aria-label={`Delete ${song.name}`} title="Delete" className="p-2 text-zinc-400 hover:text-red-400"><Trash2 size={17}/></button></div></td>
                 </tr>)}</tbody>
               </table>
             </div>

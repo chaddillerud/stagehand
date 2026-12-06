@@ -6,16 +6,6 @@ export function filterSongs(songs, query, band, readiness) {
     (!readiness || (s.readiness || 'unrated') === readiness) &&
     (!q || normalize([s.name,s.artist,s.key,s.lyrics,s.notes,s.tuning,...(s.bands || []),...(s.tags || [])].join(' ')).includes(q)));
 }
-export function duplicateGroups(songs) {
-  const groups = new Map();
-  for (const s of songs) {
-    const key = normalize(s.name).replace(/[^\p{L}\p{N}]+/gu, ' ') + '|' + normalize(s.artist);
-    if (!normalize(s.name)) continue;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(s);
-  }
-  return [...groups.values()].filter(g => g.length > 1);
-}
 export function seconds(value) {
   const m = /^(\d+):([0-5]\d)$/.exec(String(value || ''));
   return m ? Number(m[1])*60+Number(m[2]) : null;

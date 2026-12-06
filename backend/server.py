@@ -3,6 +3,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from build_version import build_version
 import chord_detect
 import link_import
+import song_identity
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -176,11 +177,26 @@ class AudioTranscribeRequest(BaseModel):
     artist: Optional[str] = None
 
 
+async def library_songs():
+    return await db.songs.find({}, {"_id": 0, "id": 1, "name": 1, "artist": 1}).to_list(length=None)
+
+
+async def ensure_new_song(name, artist, exclude_id=None, hint="Open it from the library instead."):
+    """409 when the library already has this song (one song per title and artist; see song_identity)."""
+    same = song_identity.find_same(name, artist, await library_songs(), exclude_id)
+    if same:
+        what = "Another song" if exclude_id else song_identity.describe(same)
+        detail = (f"{what}, {song_identity.describe(same)}, already has this title and artist. Change the title or artist."
+                  if exclude_id else f"{what} is already in the library. {hint}")
+        raise HTTPException(status_code=409, detail=detail, headers={"X-Existing-Song": same["id"]})
+
+
 # Song Routes
 @api_router.post("/songs", response_model=Song, status_code=201)
 async def create_song(input: SongCreate):
     song_dict = input.model_dump(exclude_none=True)
     song_obj = Song(**song_dict)
+    await ensure_new_song(song_obj.name, song_obj.artist)
 
     doc = song_obj.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
@@ -221,6 +237,8 @@ async def update_song(song_id: str, input: SongUpdate):
         raise HTTPException(status_code=404, detail="Song not found")
 
     update_data = {k: v for k, v in input.model_dump().items() if v is not None}
+    if ("name" in update_data and update_data["name"] != song.get("name")) or ("artist" in update_data and update_data["artist"] != song.get("artist")):
+        await ensure_new_song(update_data.get("name", song.get("name")), update_data.get("artist", song.get("artist")), exclude_id=song_id)
     if update_data:
         update_data['updated_at'] = datetime.now(timezone.utc).isoformat()
         query = {"id": song_id}
@@ -339,6 +357,9 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
     if len(content) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
 
+    default_name = os.path.splitext(file.filename)[0]
+    await ensure_new_song(default_name, "", hint="Open it and upload this recording on its Audio tab.")
+
     # Generate song ID and filename
     song_id = str(uuid.uuid4())
     audio_filename = f"{song_id}_{uuid.uuid4().hex[:8]}{file_ext}"
@@ -373,9 +394,6 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
             detected['chart_key'] = analysis.key
         if analysis.tempo:
             detected['tempo'] = str(analysis.tempo)
-
-    # Use filename (without extension) as default song name
-    default_name = os.path.splitext(file.filename)[0]
 
     # Create song document
     song_doc = {
@@ -575,8 +593,74 @@ class LinkImportRequest(BaseModel):
     audio: bool = True
 
 
-def _exact(value: str):
-    return {"$regex": f"^{re.escape(value)}$", "$options": "i"}
+async def duplicate_plan():
+    """Each group of songs with the same title and artist: the song to keep, and the copies to fold into it."""
+    songs = await db.songs.find({}, {"_id": 0}).to_list(length=None)
+    groups = song_identity.duplicate_groups(songs)
+    if not groups:
+        return []
+    uses = {}
+    for row in await db.setlists.find({}, {"_id": 0, "song_ids": 1}).to_list(length=None):
+        for sid in set(row.get("song_ids") or []):
+            uses[sid] = uses.get(sid, 0) + 1
+    for row in await db.stagehand_rehearsals.find({}, {"_id": 0, "song_ids": 1}).to_list(length=None):
+        for sid in set(row.get("song_ids") or []):
+            uses[sid] = uses.get(sid, 0) + 1
+    plan = []
+    for group in groups:
+        ranked = sorted(group, key=lambda s: song_identity.keeper_rank(s, audio_present(s.get("audio_file")), uses.get(s["id"], 0)), reverse=True)
+        plan.append({"keep": ranked[0], "remove": ranked[1:]})
+    return plan
+
+
+def _brief(song):
+    return {"id": song["id"], "name": song.get("name", ""), "artist": song.get("artist", "")}
+
+
+@api_router.get("/song-duplicates")  # Not under /songs/: that would be read as a song id
+async def song_duplicates():
+    """Songs that are in the library more than once (same title and artist)."""
+    plan = await duplicate_plan()
+    return {"groups": [{"keep": _brief(g["keep"]), "remove": [_brief(s) for s in g["remove"]]} for g in plan],
+            "extra_copies": sum(len(g["remove"]) for g in plan)}
+
+
+@api_router.post("/song-duplicates/merge")
+async def merge_song_duplicates():
+    """Fold each duplicate into the song kept: blanks filled from the copies, labels and band profiles combined,
+    set lists, rehearsal plans and arrangements pointed at the kept song. Removed copies are kept in merged_songs."""
+    plan = await duplicate_plan()
+    mapping = {}
+    stamp = datetime.now(timezone.utc).isoformat()
+    for group in plan:
+        keep, others = group["keep"], group["remove"]
+        changes = song_identity.merged_fields(keep, others, lambda s: audio_present(s.get("audio_file")))
+        if changes:
+            changes["updated_at"] = stamp
+            await db.songs.update_one({"id": keep["id"]}, {"$set": changes})
+        for other in others:
+            mapping[other["id"]] = keep["id"]
+            await db.merged_songs.insert_one({**other, "merged_into": keep["id"], "merged_at": stamp})
+    if not mapping:
+        return {"merged": 0, "message": "No duplicate songs."}
+    removed = list(mapping)
+    for row in await db.setlists.find({"song_ids": {"$in": removed}}, {"_id": 0, "id": 1, "song_ids": 1}).to_list(length=None):
+        await db.setlists.update_one({"id": row["id"]}, {"$set": {"song_ids": song_identity.replace_ids(row["song_ids"], mapping), "updated_at": stamp}})
+    for row in await db.stagehand_rehearsals.find({"$or": [{"song_ids": {"$in": removed}}, {"outcomes.song_id": {"$in": removed}}]}, {"_id": 0}).to_list(length=None):
+        changes = {"song_ids": song_identity.replace_ids(row.get("song_ids"), mapping)}
+        if row.get("outcomes"):
+            seen, outcomes = set(), []
+            for outcome in row["outcomes"]:
+                outcome = {**outcome, "song_id": mapping.get(outcome.get("song_id"), outcome.get("song_id"))}
+                if outcome["song_id"] not in seen:
+                    seen.add(outcome["song_id"])
+                    outcomes.append(outcome)
+            changes["outcomes"] = outcomes
+        await db.stagehand_rehearsals.update_one({"id": row["id"]}, {"$set": changes})
+    for old, new in mapping.items():
+        await db.songs.update_many({"arrangement_of": old}, {"$set": {"arrangement_of": new}})
+    await db.songs.delete_many({"id": {"$in": removed}})
+    return {"merged": len(removed), "message": f"Merged {len(removed)} duplicate songs into {len(plan)} songs."}
 
 
 # Add a song from a public link (Bandcamp track or YouTube video): to the library, and optionally to a band's repertoire.
@@ -597,7 +681,8 @@ async def create_song_from_link(request: LinkImportRequest):
     warnings = []
     song = await db.songs.find_one({"source_url": details["source_url"]}, {"_id": 0})
     if song is None:
-        song = await db.songs.find_one({"name": _exact(details["title"]), "artist": _exact(details["artist"])}, {"_id": 0})
+        same = song_identity.find_same(details["title"], details["artist"], await library_songs())
+        song = await db.songs.find_one({"id": same["id"]}, {"_id": 0}) if same else None
     created = song is None
     audio_attached = False
     lyrics_source = ""
@@ -991,10 +1076,13 @@ class BackupData(BaseModel):
 
 @api_router.post("/restore")
 async def restore_backup(backup: BackupData):
-    """Validate first, then import as new records with remapped relationships."""
+    """Validate first, then import as new records with remapped relationships.
+    A song already in the library (same title and artist) is reused, never added a second time."""
     song_id_map = {}
     pending = []
     lists = []
+    reused = 0
+    known = await library_songs()
     try:
         for raw in backup.songs:
             old_id = raw.get("id")
@@ -1005,11 +1093,20 @@ async def restore_backup(backup: BackupData):
                 values.pop(k, None)
             values.setdefault("name", "Untitled")
             song = Song(**values)
+            same = song_identity.find_same(song.name, song.artist, known)
+            if same:
+                reused += 1
+                if old_id:
+                    song_id_map[old_id] = same["id"]
+                continue
+            known.append({"id": song.id, "name": song.name, "artist": song.artist})
             if old_id:
                 song_id_map[old_id] = song.id
             pending.append(song)
         for song in pending:
             song.arrangement_of = song_id_map.get(song.arrangement_of, "")
+            if song.arrangement_of == song.id:
+                song.arrangement_of = ""
         for raw in backup.setlists:
             values = {k: raw[k] for k in SetList.model_fields if k in raw and raw[k] is not None}
             for k in ("id", "created_at", "updated_at"):
@@ -1027,8 +1124,9 @@ async def restore_backup(backup: BackupData):
         await db.songs.insert_many([s.model_dump(mode="json") for s in pending])
     if lists:
         await db.setlists.insert_many([s.model_dump(mode="json") for s in lists])
-    return {"message": f"Restored {len(pending)} songs and {len(lists)} setlists",
-            "songs_imported": len(pending), "setlists_imported": len(lists), "song_id_mappings": len(song_id_map)}
+    already = f" ({reused} already in the library were reused, not added again)" if reused else ""
+    return {"message": f"Restored {len(pending)} songs{already} and {len(lists)} setlists",
+            "songs_imported": len(pending), "songs_reused": reused, "setlists_imported": len(lists), "song_id_mappings": len(song_id_map)}
 
 @api_router.delete("/clear-all")
 async def clear_all_data():
@@ -1072,6 +1170,7 @@ async def create_variant(song_id: str, input: VariantRequest):
         raise HTTPException(status_code=422, detail="Arrangement name is required")
     values = {k: source[k] for k in SongCreate.model_fields if k in source and source[k] is not None}
     values.update(name=input.name.strip(), audio_file="", arrangement_of=source.get("arrangement_of") or song_id)
+    await ensure_new_song(values["name"], values.get("artist", ""), hint="Give the arrangement its own name, like \"Song (acoustic)\".")
     values["readiness"] = "unrated"
     values["bands"] = [input.band.strip()] if input.band.strip() else []
     if input.band_id is None:
