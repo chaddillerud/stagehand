@@ -907,7 +907,7 @@ async def delete_setlist(setlist_id: str):
     result = await db.setlists.delete_one({"id": setlist_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="SetList not found")
-
+    await db.setlist_shares.delete_many({"setlist_id": setlist_id})  # Its share link stops working.
     return {"message": "SetList deleted successfully"}
 
 
@@ -965,6 +965,7 @@ async def clear_all_data():
         raise HTTPException(status_code=403, detail="Bulk deletion is disabled by server configuration.")
     songs_result = await db.songs.delete_many({})
     setlists_result = await db.setlists.delete_many({})
+    await db.setlist_shares.delete_many({})
 
     return {
         "message": "All data cleared",
@@ -1106,6 +1107,8 @@ def validate_backup_records(library):
 app.include_router(build_backup_router(db, AUDIO_STORAGE_DIR, build_version, validate_backup_records))
 from member_routes import build_member_router, install_account_boundary
 app.include_router(build_member_router(db, AUDIO_STORAGE_DIR))
+from share_routes import build_share_router
+app.include_router(build_share_router(db, AUDIO_STORAGE_DIR))
 _backup_write_lock = asyncio.Lock()
 
 @app.middleware('http')

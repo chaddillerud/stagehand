@@ -120,6 +120,9 @@ def install_account_boundary(app):
         if path == '/healthz':
             return await call_next(request)
         is_member = path.startswith('/members/')
+        if path.startswith('/share/'):
+            # Shared set list pages: the share router checks the secret link token on every request.
+            return await call_next(request)
         if is_member:
             if not portal_enabled():
                 return JSONResponse({'detail':'Member sign-in is disabled.'}, status_code=503, headers=SECURITY_HEADERS)
