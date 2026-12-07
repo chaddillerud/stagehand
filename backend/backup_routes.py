@@ -9,7 +9,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
-from backup_archive import (COLLECTIONS, SCOPES, MAX_ROWS, MAX_UPLOAD, MAX_JSON, ArchiveError, encoded,
+from datetime import datetime, timezone
+from backup_archive import (safe_audio, COLLECTIONS, SCOPES, MAX_ROWS, MAX_UPLOAD, MAX_JSON, ArchiveError, encoded,
     create_archive, verify_archive, plan_records, plan_audio, restore_audio, free_space)
 
 log=logging.getLogger(__name__)
@@ -27,6 +28,15 @@ def build_backup_router(db, audio_root, identity, validate_records):
                 library[key].append(row)
         return library
 
+    @router.get('/status')
+    async def backup_status():
+        """Last complete backup, and recordings a backup made now would contain or miss."""
+        last=await db.backup_log.find_one({},{'_id':0},sort=[('created_at',-1)])
+        names=[s['audio_file'] async for s in db.songs.find({'audio_file':{'$nin':[None,'']}},{'_id':0,'audio_file':1})]
+        present=sum(1 for n in names if safe_audio(n) and (audio_root/n).is_file())
+        return {'last_backup':last,'recordings':present,'missing_recordings':len(names)-present,
+                'checked_at':datetime.now(timezone.utc).isoformat()}
+
     @router.get('/export')
     async def export_backup():
         scratch=Path(tempfile.mkdtemp(prefix='stagehand-backup-'))
@@ -35,6 +45,10 @@ def build_backup_router(db, audio_root, identity, validate_records):
             path=scratch/'stagehand.zip'
             manifest=await asyncio.to_thread(create_archive,path,library,audio_root,identity())
             await asyncio.to_thread(verify_archive,path)
+            # Remembered so the app can show when the last complete backup was made (and remind when it is old).
+            await db.backup_log.insert_one({'created_at':manifest['created_at'],'recordings':sum(1 for n in manifest['audio'] if safe_audio(n)),
+                                            'songs':manifest['counts'].get('songs',0),'missing_recordings':sum(1 for m in manifest['missing_audio'] if safe_audio(m['filename'])),
+                                            'bytes':path.stat().st_size})
             return FileResponse(path,media_type='application/zip',filename='stagehand-'+manifest['created_at'][:19].replace(':','-')+'.zip',headers={'Cache-Control':'no-store'},background=BackgroundTask(shutil.rmtree,scratch,ignore_errors=True))
         except (ArchiveError,ValueError,OSError,TypeError) as exc:
             shutil.rmtree(scratch,ignore_errors=True)

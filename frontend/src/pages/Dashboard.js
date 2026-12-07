@@ -10,6 +10,7 @@ import {carriesFiles,pickDroppedAudio} from "../audioDrop.mjs";
 import {matchingSongs} from "../songMatch.mjs";
 import SongFromLink from "../components/SongFromLink";
 import MergeDuplicates, { existingSongToast } from "../components/MergeDuplicates";
+import { BackupReminder } from "../components/BackupStatus";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -278,6 +279,7 @@ export default function Dashboard() {
           </div>
 
           <MergeDuplicates onMerged={loadData} />
+          <BackupReminder />
 
           {filteredSongs.length === 0 ? (
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-12 text-center">

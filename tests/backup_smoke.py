@@ -35,7 +35,12 @@ def main():
         recording=wav.getvalue();boundary='stagehand-test-'+uuid.uuid4().hex
         upload=(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode()+recording+f'\r\n--{boundary}--\r\n'.encode())
         filename=json.loads(raw('POST','/api/songs/'+aid+'/audio',upload,'multipart/form-data; boundary='+boundary))['audio_file']
+        request('GET','/api/backup/status',auth=False,expected=401,raw=True)
+        before=request('GET','/api/backup/status');assert before['recordings']>=1
         blob=raw('GET','/api/backup/export');sha=hashlib.sha256(blob).hexdigest();p=preview(blob)
+        # The complete backup is remembered, with the recordings it holds.
+        last=request('GET','/api/backup/status')['last_backup']
+        assert last and last['recordings']>=before['recordings'] and last['songs']>=1 and last['bytes']==len(blob),last
         assert p['can_restore'] and p['archive_sha256']==sha and p['unchanged_audio']>=1 and not any(p['new_records'].values())
         restore(blob,'wrong',expected=409)
         request('PUT','/api/songs/'+aid,{'lyrics':'Newer edit'})
