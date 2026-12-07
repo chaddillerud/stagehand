@@ -1,4 +1,4 @@
-import {makeScope,sameBand,profileFor} from './bandScope.mjs';
+import {makeScope,sameBand,profileFor,byBand} from './bandScope.mjs';
 import {performanceHistory} from './gigs.mjs';
 import {readinessHistory} from './rehearsals.mjs';
 export const statusLabels={active:'Active',learning:'Learning',inactive:'Inactive'};
@@ -15,7 +15,7 @@ export function repertoireRows({bandId,bands=[],songs=[],setlists=[],gigs=[],reh
     const manual=profile?.readiness&&profile.readiness!=='auto';
     const readiness=manual?profile.readiness:practice?.result||'unrated';
     return {song,profile,member,status:profile?.status||(member?'active':'learning'),readiness,manual:!!manual,practice,performance,
-      source:profile?'Band profile':(song.bands||[]).some(n=>sameBand(n,scope.name))?'Band label':member?'Setlist / history':'Not assigned'};
+      source:profile?'Band profile':(song.bands||[]).some(n=>sameBand(n,scope.name))?'Band label':byBand(song,scope.name)?"Band's own song":member?'Setlist / history':'Not assigned'};
   });
 }
 export function filterRepertoire(rows,{view='current',query='',readiness='',sort='name'}={}){

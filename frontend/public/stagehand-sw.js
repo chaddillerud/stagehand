@@ -1,5 +1,5 @@
 /* Stagehand: app shell only. Never cache API responses or recordings. */
-const CACHE = 'stagehand-shell-v2.0.18';
+const CACHE = 'stagehand-shell-v2.0.19';
 const SHELL = '/index.html';
 const isStatic = (path) => /^\/static\/[a-zA-Z0-9._/-]+$/.test(path);
 async function verified(url, type) {
