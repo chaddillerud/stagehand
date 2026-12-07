@@ -115,7 +115,7 @@ def main():
         p=request('GET','/api/setlists/'+s['id']+'/performance')
         assert p['setlist']['band']=='Test band' and not p['songs'][1]['lyric_history']
         request('POST','/api/restore',{'version':'1.0','songs':[{'id':'orig','name':marker+' parent','tags':['keep']},{'id':'var','name':marker+' child','arrangement_of':'orig','lyric_history':[{'lyrics':'old','saved_at':'2026-01-01T00:00:00Z'}]}],'setlists':[{'name':marker+' planned','song_ids':['var','orig'],'venue':'Test venue'}]})
-        exported=request('GET','/api/songs'); imported=[x for x in exported if x['name'] in [marker+' parent',marker+' child']]; song_ids.extend(x['id'] for x in imported)
+        exported=request('GET','/api/songs?history=1'); imported=[x for x in exported if x['name'] in [marker+' parent',marker+' child']]; song_ids.extend(x['id'] for x in imported)
         planned=[x for x in request('GET','/api/setlists') if x['name']==marker+' planned'];setlist_ids.extend(x['id'] for x in planned)
         parent=next(x for x in imported if x['name'].endswith('parent')); child=next(x for x in imported if x['name'].endswith('child'))
         assert child['arrangement_of']==parent['id'] and child['lyric_history'][0]['lyrics']=='old' and parent['tags']==['keep']
