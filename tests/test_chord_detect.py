@@ -202,3 +202,19 @@ if __name__ == '__main__':
         t()
         print('ok', t.__name__)
     print(f'{len(tests)} chord detection tests passed')
+
+
+import unittest
+
+
+class DraftAgreementTests(unittest.TestCase):
+    def test_untouched_corrected_and_empty(self):
+        from chord_detect import draft_agreement, chart_chords
+        draft = "{c: Verse}\n[G]Words [C]more [D]words\n[G]End"
+        self.assertEqual(chart_chords(draft), ['G', 'C', 'D', 'G'])
+        self.assertEqual(draft_agreement(draft, draft)['score'], 1.0)
+        fixed = draft_agreement(draft, "[G]Words [Am7]more [D]words\n[G]End")
+        self.assertEqual((fixed['kept'], fixed['draft'], fixed['final']), (3, 4, 4))
+        self.assertEqual(fixed['score'], 0.75)
+        self.assertIsNone(draft_agreement("", "[G]x")['score'])
+        self.assertEqual(draft_agreement(draft, "")['score'], 0.0)

@@ -16,3 +16,12 @@ test('matching prefers the song that already has lyrics',()=>{
   assert.deepEqual(matchingSongs('unknown.mp3',songs),[]);
   assert.deepEqual(matchingSongs('.mp3',songs),[]);
 });
+
+test('version words are dropped only from the end, never from inside a title',()=>{
+  assert.equal(normalizeTitle('32. bad-ink-v4.mp3'),'bad ink');
+  assert.equal(normalizeTitle('Empty Room New Session v2 Mix1 final.wav'),'empty room new session');
+  assert.equal(normalizeTitle('Live Wire.mp3'),'live wire');
+  assert.equal(normalizeTitle('Master of Puppets (demo).wav'),'master of puppets');
+  assert.notEqual(normalizeTitle('The Final Countdown'),normalizeTitle('The Countdown'));
+  assert.equal(normalizeTitle('Live'),'live');
+});

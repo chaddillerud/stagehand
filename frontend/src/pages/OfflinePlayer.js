@@ -9,7 +9,7 @@ import {FONT_PIXELS,readStageFont,writeStageFont} from '../displayPreferences.mj
 import {useBandFocus} from '../components/BandFocus';
 import {snapshotMatches} from '../bandScope.mjs';
 import { Link, useParams } from 'react-router-dom';
-import { listSnapshots, readSnapshot, durationSeconds } from '../offlineStore.mjs';
+import { listSnapshots, readSnapshot } from '../offlineStore.mjs';
 import {removeOfflineSet,validScoreCache} from '../offlineScores.mjs';
 import ScoreView from '../components/ScoreView';
 import ChordChart from '../components/ChordChart';
@@ -20,7 +20,7 @@ import buildInfo from '../buildInfo.json';
 import usePedalControls from '../components/usePedalControls';
 import PedalSettings from '../components/PedalSettings';
 import {isScroll,scrollElement} from '../pedals.mjs';
-import {scrollFrameSeconds,songScrollSpeed} from '../scrollTiming.mjs';
+import {scrollFrameSeconds,songScrollSpeed,scrollSeconds} from '../scrollTiming.mjs';
 import {offlineScrollStep} from '../offlineScroll.mjs';
 
 export default function OfflinePlayer() {
@@ -49,7 +49,7 @@ export default function OfflinePlayer() {
   const mode=resolveDisplay(song?{...song,offline_score:!!offlineCache&&song.offline_score}:song,displayOverride,true);
   const tabVisible=mode==="tab",chartVisible=mode==="chart";
   const count = record?.songs.length || 0;
-  const duration = durationSeconds(song?.duration) || 180;
+  const duration = song ? scrollSeconds(song) : 180; // same timing as the online teleprompter
   const autoScroll = mode!=="pdf" && song?.auto_scroll !== false;
   const songId = song?.id;
   useEffect(() => {setPlaying(false);setPedalsOpen(false);setLocked(false);setManual(false);let restored=0;try{const saved=readPosition(`stagehand.offline.session.${id}`);const snapshot=id?readSnapshot(id):null;restored=restoreOfflineIndex(snapshot,saved);}catch{}setIndex(restored);setRestoredId(id);}, [id]);

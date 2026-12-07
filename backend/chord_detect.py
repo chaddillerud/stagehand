@@ -444,3 +444,24 @@ def merge_lyrics(analysis: Analysis, lyrics: str, sung: list[dict] | None) -> tu
     # Leave room for an intro and outro; the musician corrects the rest.
     spread_timings(groups, first + 0.08 * length, last - 0.08 * length)
     return render(analysis, groups), 'approximate'
+
+
+_CHORD_TOKEN = re.compile(r"\[([A-G][#b]?[^\]\s]{0,12})\]")
+
+
+def chart_chords(chart: str) -> list[str]:
+    """The chord sequence of a ChordPro chart ([G], [Am7] ...), section labels and lyrics ignored."""
+    return _CHORD_TOKEN.findall(chart or "")
+
+
+def draft_agreement(draft: str, final: str) -> dict:
+    """How much of an automatic chord draft survived the musician's corrections.
+
+    Chords are compared in order (an edit-distance alignment), so moved, replaced, added and removed chords all
+    count against the draft. Returns kept (draft chords still in place), draft and final counts, and score 0..1."""
+    import difflib
+    a, b = chart_chords(draft), chart_chords(final)
+    if not a:
+        return {"kept": 0, "draft": 0, "final": len(b), "score": None}
+    kept = sum(block.size for block in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_matching_blocks())
+    return {"kept": kept, "draft": len(a), "final": len(b), "score": round(2 * kept / (len(a) + len(b)), 3)}

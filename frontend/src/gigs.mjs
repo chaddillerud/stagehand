@@ -1,4 +1,5 @@
 import { seconds } from './repertoire.mjs';
+import { expectedSeconds } from './scrollTiming.mjs';
 
 export function localDay(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -13,7 +14,8 @@ export function shiftMonth(month, delta) {
   return localDay(new Date(y,m-1+delta,1)).slice(0,7);
 }
 export function estimateSet(songs, gapSeconds=15, start='') {
-  const lengths = songs.map(s => seconds(s?.duration));
+  // The band's real length once a song has been played through twice (learned in the teleprompter), else the written one.
+  const lengths = songs.map(s => expectedSeconds(s) || seconds(s?.duration));
   const unknown = lengths.filter(x=>x===null).length;
   const total = lengths.reduce((sum,x)=>sum+(x??0),0)+Math.max(0,songs.length-1)*gapSeconds;
   let finish = '';

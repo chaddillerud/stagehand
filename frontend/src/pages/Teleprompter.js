@@ -17,7 +17,7 @@ import {DISPLAY_OPTIONS,resolveDisplay,displayName} from "../performanceDisplay.
 import usePedalControls from "../components/usePedalControls";
 import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
-import {scrollFrameSeconds,songScrollSpeed} from "../scrollTiming.mjs";
+import {scrollFrameSeconds,songScrollSpeed,scrollSeconds,expectedSeconds,learnFromPlay} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
 import { normalizeKey, compatibleKeys } from "../chords.mjs";
 import YouTubeTrack, {youtubeIdFromUrl} from "../components/YouTubeTrack";
@@ -110,6 +110,10 @@ export default function Teleprompter() {
   const clickActionRef = useRef(null);
   const pauseTimeoutRef = useRef(null);
   const lastPauseMarkerRef = useRef(null); // Track which marker we last paused at
+  // What the current song's play looks like so far, to learn its scroll speed and real length when Next is pressed.
+  const playTraceRef = useRef({songId: null, playing: 0, scrolling: 0, paused: 0, pauseTotal: 0});
+  const speedSaveRef = useRef(null);
+  const freshTrace = (songId) => { playTraceRef.current = {songId: songId || null, playing: 0, scrolling: 0, paused: 0, pauseTotal: 0}; };
 
   useEffect(() => {
     const loadSetList = async (signal) => {
@@ -170,8 +174,16 @@ export default function Teleprompter() {
     return () => document.removeEventListener('click', blurAfterClick, true);
   }, []);
 
+  // A new song on screen starts a new play (song changes and the set arriving from the server).
+  useEffect(() => {
+    const id = songs[currentIndex]?.id || null;
+    if (playTraceRef.current.songId !== id) freshTrace(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- freshTrace only writes a ref
+  }, [currentIndex, songs]);
+
   useEffect(() => () => {
     clearInterval(countInTimerRef.current);
+    clearTimeout(speedSaveRef.current);
     clearTimeout(controlsTimeoutRef.current);
     clearTimeout(pauseTimeoutRef.current);
   }, []);
@@ -216,9 +228,12 @@ export default function Teleprompter() {
   useEffect(() => {
     if (isPlaying) {
       const started = performance.now();
-      let reported = 0;
+      let reported = 0, last = started;
       timerRef.current = setInterval(() => {
-        const elapsed = Math.floor((performance.now() - started) / 1000);
+        const now = performance.now();
+        playTraceRef.current.playing += Math.min(1, (now - last) / 1000);
+        last = now;
+        const elapsed = Math.floor((now - started) / 1000);
         const delta = elapsed - reported;
         reported = elapsed;
         if (delta > 0) setElapsedTime(prev => prev + delta);
@@ -300,8 +315,7 @@ export default function Teleprompter() {
       return markers;
     };
 
-    const songDurationSeconds = parseDuration(currentSong.duration);
-    const effectiveDuration = songDurationSeconds > 0 ? songDurationSeconds : 60;
+    void parseDuration; // kept for reference; lengths now come from scrollTiming (shared with the offline player)
 
     // Calculate scroll parameters
     const container = lyricsRef.current;
@@ -325,13 +339,14 @@ export default function Teleprompter() {
       scrollPosition: marker.lineIndex * pixelsPerLine
     }));
 
-    // Calculate pixels per second based on song duration
+    // The lyrics take the song's length minus its [Solo:n] pauses (the scroll stands still during those),
+    // so the page ends with the song instead of late by the total pause time.
+    const pauseTotal = pauseMarkers.reduce((sum, m) => sum + m.seconds, 0);
+    if (playTraceRef.current.songId === currentSong.id) playTraceRef.current.pauseTotal = pauseTotal;
+    const effectiveDuration = scrollSeconds(currentSong, pauseTotal);
     const basePixelsPerSecond = totalScrollHeight / effectiveDuration;
     const pixelsPerSecond = basePixelsPerSecond * scrollSpeed;
 
-    if (pauseMarkers.length > 0) {
-      console.log(`🎵 AUTO-SCROLL: "${currentSong.name}" | BPM: ${bpm} | ${pauseMarkers.length} pause markers`);
-    }
 
     // Use requestAnimationFrame with time-based scrolling for accuracy
     let lastTime = performance.now();
@@ -359,13 +374,12 @@ export default function Teleprompter() {
         if (Math.abs(currentScroll - marker.scrollPosition) < 5 &&
             lastPauseMarkerRef.current !== `${currentIndex}-${marker.lineIndex}`) {
 
-          console.log(`⏸️ PAUSE: [${marker.label}:${marker.bars}] = ${marker.seconds.toFixed(1)}s at line ${marker.lineIndex}`);
+          if (playTraceRef.current.songId === currentSong.id) playTraceRef.current.paused += marker.seconds;
           lastPauseMarkerRef.current = `${currentIndex}-${marker.lineIndex}`;
           setScrollPaused(true);
 
           // Resume after calculated seconds
           pauseTimeoutRef.current = setTimeout(() => {
-            console.log(`▶️ RESUME after ${marker.bars} bars (${marker.seconds.toFixed(1)}s)`);
             setScrollPaused(false);
           }, marker.seconds * 1000);
 
@@ -373,6 +387,7 @@ export default function Teleprompter() {
         }
       }
 
+      if (playTraceRef.current.songId === currentSong.id) playTraceRef.current.scrolling += deltaTime;
       // Accumulate scroll amount
       accumulatedScroll += pixelsPerSecond * deltaTime;
 
@@ -406,14 +421,7 @@ export default function Teleprompter() {
   useEffect(() => {
     // Calculate total time for set list
     let total = 0;
-    songs.forEach(song => {
-      if (song.duration) {
-        const parts = song.duration.split(':');
-        if (parts.length === 2) {
-          total += parseInt(parts[0]) * 60 + parseInt(parts[1]);
-        }
-      }
-    });
+    songs.forEach(song => { total += expectedSeconds(song); }); // the band's real lengths once learned
     setTotalTime(total);
   }, [songs]);
 
@@ -422,6 +430,7 @@ export default function Teleprompter() {
     if (lyricsRef.current) {
       lyricsRef.current.scrollTop = 0;
     }
+
     lastPauseMarkerRef.current = null;
     setScrollPaused(false);
     if (pauseTimeoutRef.current) {
@@ -700,6 +709,7 @@ export default function Teleprompter() {
     const countInBeatsNum = countIn === '4' ? 4 : countIn === '8' ? 8 : 0;
 
     // Reset this song's timer and scroll
+    freshTrace(currentSong?.id);
     setElapsedTime(0);
     setScrollPaused(false);
     lastPauseMarkerRef.current = null;
@@ -732,6 +742,7 @@ export default function Teleprompter() {
   // Stops and rewinds the current song; the place in the set is kept (Esc on a keyboard used to jump to song 1).
   const stop = () => {
     cancelCountIn();
+    freshTrace(songs[currentIndex]?.id);
     setIsPlaying(false);
     setElapsedTime(0);
     setIsCountingIn(false);
@@ -787,9 +798,27 @@ export default function Teleprompter() {
     }
   };
 
+  // Moving on from a song that was played through teaches its scroll speed and its real length (see learnFromPlay).
+  const learnFromCurrentPlay = () => {
+    const song = songs[currentIndex], trace = playTraceRef.current;
+    if (!song || trace.songId !== song.id || !trace.playing) return;
+    const learned = learnFromPlay(song, {playingSeconds: trace.playing, scrollingSeconds: trace.scrolling,
+      autoSeconds: trace.scrolling + trace.paused, pauseSeconds: trace.pauseTotal}, scrollSpeed);
+    const changes = {}, at = new Date().toISOString();
+    if (learned.scroll) {
+      changes.scroll_speeds = {...(song.scroll_speeds || {}), [fontSize]: learned.scroll.speed};
+      changes.scroll_learned = {...learned.scroll, at};
+    }
+    if (learned.observed) changes.observed_seconds = {...learned.observed, at};
+    if (!Object.keys(changes).length) return;
+    setSongs(prev => prev.map(s => s.id === song.id ? {...s, ...changes} : s));
+    axios.put(`${API}/songs/${song.id}`, changes).catch(() => {}); // offline: the next play learns again
+  };
+
   const next = () => {
     cancelCountIn();
     if (currentIndex < songs.length - 1) {
+      if (isPlaying) learnFromCurrentPlay();
       setCurrentIndex(currentIndex + 1);
       // Reset scroll position for new song
       if (lyricsRef.current) {
@@ -906,11 +935,14 @@ export default function Teleprompter() {
   }, [currentIndex, songs, fontSize]);
 
   // Save scroll speed immediately when changed
+  // Saved once the slider (or the faster/slower pedal) settles, not on every 0.1 step.
   const handleScrollSpeedChange = (newSpeed) => {
     setScrollSpeed(newSpeed);
     const currentSong = songs[currentIndex];
     if (currentSong) {
-      saveScrollSettings(currentSong.id, newSpeed, autoScrollEnabled, fontSize);
+      clearTimeout(speedSaveRef.current);
+      const id = currentSong.id, auto = autoScrollEnabled, size = fontSize;
+      speedSaveRef.current = setTimeout(() => saveScrollSettings(id, newSpeed, auto, size), 700);
     }
   };
 
@@ -1074,8 +1106,8 @@ export default function Teleprompter() {
     if(isScroll(action)){scrollElement(lyricsRef.current,action,profile);return;}
     if(action==='next')next();else if(action==='previous')previous();else if(action==='toggle')togglePlayPause();
     else if(action==='manual'||(action==='stop'&&stageLocked))setManualMode(true);
-    else if(action==='faster')setScrollSpeed(v=>Math.min(3,Math.round((v+0.1)*10)/10));
-    else if(action==='slower')setScrollSpeed(v=>Math.max(0.5,Math.round((v-0.1)*10)/10));
+    else if(action==='faster')handleScrollSpeedChange(Math.min(3,Math.round((scrollSpeed+0.1)*10)/10));
+    else if(action==='slower')handleScrollSpeedChange(Math.max(0.5,Math.round((scrollSpeed-0.1)*10)/10));
     else if(!stageLocked){if(action==='start')start();else if(action==='stop')stop();else if(action==='settings'){setStageView(false);setShowSettings(v=>!v);}}
   }});
   const enterStage=()=>{setShowSettings(false);setJumpOpen(false);setStageView(true);};
@@ -1429,6 +1461,7 @@ export default function Teleprompter() {
             <button className="border p-2 rounded text-sm" onClick={()=>setManualMode(v=>!v)}>{manualMode?'Resume auto-scroll':'Emergency manual scroll'}</button>
             <button className="border p-2 rounded text-sm ml-1" disabled={editMode} onClick={enterStage}>Stage view</button>
             <button className="border p-2 rounded text-sm" onClick={async()=>{if(!await toggleFullscreen())toast.error('Fullscreen unavailable');}}>Toggle fullscreen</button>
+            {(currentSong?.scroll_learned||currentSong?.observed_seconds)&&<p className="text-xs text-zinc-400" data-testid="learned-from-use">Learned from playing this song:{currentSong.scroll_learned?` scroll ${Math.round(currentSong.scroll_learned.speed*100)}% (${currentSong.scroll_learned.plays} correction${currentSong.scroll_learned.plays===1?'':'s'})`:''}{currentSong.scroll_learned&&currentSong.observed_seconds?' ·':''}{currentSong.observed_seconds?` real length ${formatTime(currentSong.observed_seconds.seconds)} (${currentSong.observed_seconds.plays} play${currentSong.observed_seconds.plays===1?'':'s'})`:''}</p>}
             <p className="text-xs">Stagehand v{buildInfo.version} · {(process.env.REACT_APP_BUILD_SHA||'unknown').slice(0,7)}</p>
           </section>
 
