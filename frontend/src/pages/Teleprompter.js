@@ -5,6 +5,7 @@ import {rememberWork} from "../home.mjs";
 import axios from "axios";
 import { toast } from "sonner";
 import {prepareOfflineSet} from "../offlineScores.mjs";
+import {readSnapshot} from "../offlineStore.mjs";
 import {shellReady,performanceSnapshotSource} from "../offlineShell.mjs";
 import {readPosition,writePosition,restoreOnlineIndex,restoreMessage} from "../performanceSession.mjs";
 import ConnectionBadge from "../components/ConnectionBadge";
@@ -160,6 +161,14 @@ export default function Teleprompter() {
     if (loadedSetlistId !== setlistId || !songs[currentIndex]) return;
     writePosition(`stagehand.session.${setlistId}`, {songId: songs[currentIndex].id, index: currentIndex});
   }, [setlistId, loadedSetlistId, currentIndex, songs]);
+
+  // A tapped or clicked button keeps keyboard focus, so a pedal that sends Space would press it again
+  // (e.g. Next twice) instead of play/pause. Drop focus after pointer clicks; keyboard activation (detail 0) keeps it.
+  useEffect(() => {
+    const blurAfterClick = (e) => { if (e.detail > 0) e.target?.closest?.('button')?.blur(); };
+    document.addEventListener('click', blurAfterClick, true);
+    return () => document.removeEventListener('click', blurAfterClick, true);
+  }, []);
 
   useEffect(() => () => {
     clearInterval(countInTimerRef.current);
@@ -430,7 +439,7 @@ export default function Teleprompter() {
 
     // If playing, auto-play the new song's audio
     if (isPlaying) {
-      audioRef.current.play().catch(() => {});
+      playTrack();
     }
     // trackOf changes with missingAudio: a missing file switches to the link, which should keep playing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -438,6 +447,16 @@ export default function Teleprompter() {
 
   // Count songs with audio for practice mode indicator
   const songsWithAudio = songs.filter(s => trackOf(s)).length;
+
+  // Phones refuse to start audio that was not started by a tap (count-in timers, auto-advance). Say so instead of failing silently.
+  const playTrack = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    Promise.resolve(el.play()).catch((error) => {
+      if (error?.name === 'AbortError') return; // replaced by the next song's track
+      toast.error(error?.name === 'NotAllowedError' ? 'The phone blocked the practice track. Tap Play to start it.' : 'The practice track could not play.', {id: 'track-play'});
+    });
+  };
 
   // Initialize Audio Context for click track
   const initAudioContext = () => {
@@ -671,16 +690,17 @@ export default function Teleprompter() {
     touchStartY.current = null;
   };
 
+  // Starts the song on screen (song 1 at the top of a set, or wherever the set was resumed).
+  // Going back to song 1 is a deliberate choice (Jump list or Previous), never a stray Home key.
   const start = () => {
-    const currentSong = songs[0];
+    const currentSong = songs[currentIndex];
     const bpm = currentSong?.tempo ? parseInt(currentSong.tempo) : 0;
 
     // Determine count-in beats
     const countInBeatsNum = countIn === '4' ? 4 : countIn === '8' ? 8 : 0;
 
-    // Reset state
+    // Reset this song's timer and scroll
     setElapsedTime(0);
-    setCurrentIndex(0);
     setScrollPaused(false);
     lastPauseMarkerRef.current = null;
     if (lyricsRef.current) {
@@ -695,7 +715,7 @@ export default function Teleprompter() {
         // Play audio if practice mode enabled
         if (practiceMode && audioRef.current) {
           audioRef.current.currentTime = 0;
-          audioRef.current.play().catch(() => {});
+          playTrack();
         }
       });
     } else {
@@ -704,16 +724,16 @@ export default function Teleprompter() {
       // Play audio if practice mode enabled
       if (practiceMode && audioRef.current) {
         audioRef.current.currentTime = 0;
-        audioRef.current.play().catch(() => {});
+        playTrack();
       }
     }
   };
 
+  // Stops and rewinds the current song; the place in the set is kept (Esc on a keyboard used to jump to song 1).
   const stop = () => {
     cancelCountIn();
     setIsPlaying(false);
     setElapsedTime(0);
-    setCurrentIndex(0);
     setIsCountingIn(false);
     setCountInBeats(0);
     setScrollPaused(false);
@@ -744,7 +764,7 @@ export default function Teleprompter() {
     // Sync audio with play/pause
     if (practiceMode && audioRef.current) {
       if (newIsPlaying) {
-        audioRef.current.play().catch(() => {});
+        playTrack();
       } else {
         audioRef.current.pause();
       }
@@ -1063,12 +1083,19 @@ export default function Teleprompter() {
 
   const orientStyles = getOrientationStyles();
 
+  // The set's offline copy, if one was saved on this device: offered while loading and when loading fails
+  // (venue wifi that is connected but has no internet only fails after the timeout).
+  const savedCopy = (!songs.length) ? readSnapshot(setlistId) : null;
   if (loadError || !setlist || songs.length === 0) {
     return (
       <div className="stagehand-player flex items-center justify-center bg-black text-white">
         <div className="text-center">
           <div className="text-2xl font-mono mb-2">{loadError || (setlist ? 'SET LIST IS EMPTY' : 'LOADING SET LIST...')}</div>
-          {(loadError || setlist) && <button className="p-3 border border-zinc-500" onClick={() => window.location.reload()}>Retry</button>}
+          <div className="flex flex-wrap justify-center gap-3">
+            {(loadError || setlist) && <button className="p-3 border border-zinc-500" onClick={() => window.location.reload()}>Retry</button>}
+            {savedCopy && !songs.length && <a className="p-3 border border-amber-400 text-amber-300" href={`/offline/${setlistId}`} data-testid="open-saved-copy">Open saved copy ({savedCopy.songs.length} songs)</a>}
+          </div>
+          {savedCopy && !songs.length && !loadError && <p className="mt-3 text-sm text-zinc-400">No signal? The saved copy works without the internet.</p>}
         </div>
       </div>
     );
@@ -1163,16 +1190,17 @@ export default function Teleprompter() {
             </div>
           </div>
 
-          <button type="button" onClick={prepareOffline} disabled={preparingOffline} className="text-xs text-yellow-400 border border-zinc-700 p-2 disabled:opacity-50">{preparingOffline?'Preparing…':'Prepare offline'}</button>
-          <a href="/offline" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline player</a>
-          <button type="button" onClick={downloadEmergencySetlist} title="Download an offline lyric sheet" className="text-xs text-yellow-400 border border-zinc-700 p-2">Offline sheet</button>
+          <button type="button" onClick={prepareOffline} disabled={preparingOffline} className="hidden md:inline-flex text-xs text-yellow-400 border border-zinc-700 p-2 disabled:opacity-50">{preparingOffline?'Preparing…':'Prepare offline'}</button>
+          <a href="/offline" className="hidden md:inline-flex text-xs text-yellow-400 border border-zinc-700 p-2">Offline player</a>
+          <button type="button" onClick={downloadEmergencySetlist} title="Download an offline lyric sheet" className="hidden md:inline-flex text-xs text-yellow-400 border border-zinc-700 p-2">Offline sheet</button>
           {manualMode&&<span className="text-xs font-bold text-amber-400">MANUAL</span>}
-          <button type="button" disabled={editMode} onClick={enterStage} className="text-xs border border-zinc-700 p-2">Stage view</button>
-          <button type="button" disabled={editMode} onClick={()=>setJumpOpen(v=>!v)} className="text-xs border border-zinc-700 p-2">Jump to song</button>
+          <button type="button" disabled={editMode} onClick={enterStage} className="hidden sm:inline-flex items-center text-xs border border-zinc-700 px-3 min-h-11">Stage view</button>
+          <button type="button" disabled={editMode} onClick={()=>setJumpOpen(v=>!v)} className="text-xs border border-zinc-700 px-3 min-h-11">Jump to song</button>
           <button
             data-testid="settings-toggle"
+            aria-label="Settings" aria-expanded={showSettings}
             onClick={() => setShowSettings(!showSettings)}
-            className="text-zinc-500 hover:text-yellow-400 transition-colors p-1"
+            className="text-zinc-500 hover:text-yellow-400 transition-colors min-w-11 min-h-11 inline-flex items-center justify-center"
           >
             <Settings size={20} className="md:w-6 md:h-6" strokeWidth={1.5} />
           </button>
@@ -1208,6 +1236,7 @@ export default function Teleprompter() {
             </span>
             <button
               data-testid="practice-mode-toggle-main"
+              role="switch" aria-checked={practiceMode} aria-label="Practice mode (play recordings)"
               onClick={() => setPracticeMode(!practiceMode)}
               className={`w-10 h-5 rounded-full transition-all relative ${
                 practiceMode ? 'bg-green-600' : 'bg-zinc-700'
@@ -1226,6 +1255,7 @@ export default function Teleprompter() {
             </span>
             <button
               data-testid="auto-scroll-toggle-main"
+              role="switch" aria-checked={autoScrollEnabled} aria-label="Auto-scroll"
               onClick={handleAutoScrollToggle}
               className={`w-10 h-5 rounded-full transition-all relative ${
                 autoScrollEnabled ? 'bg-green-600' : 'bg-zinc-700'
@@ -1383,6 +1413,14 @@ export default function Teleprompter() {
             </button>
           </div>
 
+          <section className="md:hidden space-y-2 mb-4 border border-zinc-700 p-3 text-zinc-300">
+            <h3 className="font-bold text-amber-400">Offline</h3>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={prepareOffline} disabled={preparingOffline} className="border border-zinc-600 px-3 min-h-11 text-sm text-yellow-400 disabled:opacity-50">{preparingOffline?'Preparing…':'Prepare offline'}</button>
+              <a href="/offline" className="border border-zinc-600 px-3 min-h-11 inline-flex items-center text-sm text-yellow-400">Offline player</a>
+              <button type="button" onClick={downloadEmergencySetlist} className="border border-zinc-600 px-3 min-h-11 text-sm text-yellow-400">Offline sheet</button>
+            </div>
+          </section>
           <PedalSettings pedal={pedal}/>
           <section className="space-y-3 my-4 border border-zinc-700 p-3 text-zinc-300">
             <h3 className="font-bold text-amber-400">Stage display</h3>
@@ -1734,8 +1772,8 @@ export default function Teleprompter() {
               <div><kbd className="bg-zinc-800 px-1 rounded">Space</kbd> Play/Pause</div>
               <div><kbd className="bg-zinc-800 px-1 rounded">→</kbd> Next Song</div>
               <div><kbd className="bg-zinc-800 px-1 rounded">←</kbd> Previous Song</div>
-              <div><kbd className="bg-zinc-800 px-1 rounded">Home</kbd> Start</div>
-              <div><kbd className="bg-zinc-800 px-1 rounded">Esc</kbd> Stop</div>
+              <div><kbd className="bg-zinc-800 px-1 rounded">Home</kbd> Start this song</div>
+              <div><kbd className="bg-zinc-800 px-1 rounded">Esc</kbd> Stop this song</div>
               <div><kbd className="bg-zinc-800 px-1 rounded">S</kbd> Settings</div>
             </div>
           </div>

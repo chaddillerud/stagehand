@@ -1,4 +1,4 @@
-import {createContext,useContext,useEffect,useMemo,useState} from 'react';
+import {createContext,useContext,useEffect,useMemo,useRef,useState} from 'react';
 import {useLocation} from 'react-router-dom';
 import axios from 'axios';
 import {ACTIVE_BAND_KEY,readPreference,writePreference} from '../home.mjs';
@@ -13,7 +13,12 @@ export function BandFocusProvider({children}){
   const [savedName]=useState(()=>readPreference(NAME_KEY));
   const [data,setData]=useState({bands:[],gigs:[],setlists:[],rehearsals:[]});
   const [loaded,setLoaded]=useState(false),[error,setError]=useState(false),[attempt,setAttempt]=useState(0);
-  useEffect(()=>{const c=new AbortController();const get=p=>axios.get(API+p,{signal:c.signal,timeout:12000}).then(r=>r.data);Promise.all([get('/gig-management'),get('/setlists'),get('/rehearsals')]).then(([w,setlists,rehearsals])=>{if(c.signal.aborted)return;setData({bands:w.bands||[],gigs:w.gigs||[],setlists,rehearsals});setError(false);const name=(w.bands||[]).find(b=>b.id===id)?.name;if(name)writePreference(NAME_KEY,name);}).catch(()=>{if(!c.signal.aborted)setError(true);}).finally(()=>{if(!c.signal.aborted)setLoaded(true);});return()=>c.abort();},[pathname,id,attempt]);
+  // Band, gig, set list and rehearsal data is refreshed on navigation at most every 30 s (it was every page change).
+  const fresh=useRef({at:Date.now(),key:id+'|0'});const [tick,setTick]=useState(0);
+  useEffect(()=>{const key=id+'|'+attempt;if(fresh.current.key!==key||Date.now()-fresh.current.at>30000)setTick(t=>t+1);},[pathname,id,attempt]);
+  useEffect(()=>{const c=new AbortController();const get=p=>axios.get(API+p,{signal:c.signal,timeout:12000}).then(r=>r.data);Promise.all([get('/gig-management'),get('/setlists'),get('/rehearsals')]).then(([w,setlists,rehearsals])=>{if(c.signal.aborted)return;setData({bands:w.bands||[],gigs:w.gigs||[],setlists,rehearsals});fresh.current={at:Date.now(),key:id+'|'+attempt};setError(false);const name=(w.bands||[]).find(b=>b.id===id)?.name;if(name)writePreference(NAME_KEY,name);}).catch(()=>{if(!c.signal.aborted)setError(true);}).finally(()=>{if(!c.signal.aborted)setLoaded(true);});return()=>c.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- id and attempt changes arrive through tick
+  },[tick]);
   const scope=useMemo(()=>makeScope({bandId:id,...data}),[id,data]);
   const value={...scope,bands:data.bands,ready:!id||loaded&&!error&&!!scope.band,loaded,error,offlineName:scope.name||savedName,retry:()=>setAttempt(v=>v+1),gigs:data.gigs};
   return <Context.Provider value={value}>{children}</Context.Provider>;

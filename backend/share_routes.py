@@ -14,18 +14,16 @@ from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from backup_archive import safe_audio
 from link_import import site_name, youtube_video
+from media_response import AUDIO_TYPES, parse_range, ranged_file  # noqa: F401 (parse_range re-exported)
 from member_routes import STYLE, e, path_id
 
 TOKEN = re.compile(r'[A-Za-z0-9_-]{32}\Z')
-AUDIO_TYPES = {'.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4',
-               '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac'}
 # The token is in the URL: never send it on to YouTube/Bandcamp, never cache, never index.
 PUBLIC_HEADERS = {'Cache-Control': 'no-store, private', 'Referrer-Policy': 'no-referrer',
                   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow'}
 CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; "
        "frame-src https://www.youtube-nocookie.com; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
-CHUNK = 256 * 1024
 
 
 def share_path(token):
@@ -41,24 +39,6 @@ def youtube_player(url, title):
     return (f'<iframe src="https://www.youtube-nocookie.com/embed/{video}" title="{e(title)}" loading="lazy" '
             'referrerpolicy="strict-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen '
             'style="display:block;width:100%;max-width:560px;aspect-ratio:16/9;border:0;border-radius:8px;margin:8px 0"></iframe>')
-
-
-def parse_range(header, size):
-    """(start, end) inclusive for a single 'bytes=' range, None for the whole file, or 'invalid'."""
-    if not header:
-        return None
-    match = re.fullmatch(r'bytes=(\d*)-(\d*)', header.strip())
-    if not match or (not match.group(1) and not match.group(2)) or size == 0:
-        return 'invalid'
-    first, last = match.groups()
-    if first:
-        start = int(first)
-        end = min(int(last), size - 1) if last else size - 1
-    else:
-        start, end = max(size - int(last), 0), size - 1
-    if start > end or start >= size:
-        return 'invalid'
-    return start, end
 
 
 def html_page(title, body, status=200):
@@ -169,25 +149,6 @@ def build_share_router(db, media_root):
         if download:
             title = re.sub(r'[^A-Za-z0-9 ._-]+', '', s.get('name') or 'recording').strip()[:80] or 'recording'
             headers['Content-Disposition'] = f'attachment; filename="{index + 1:02d} {title}{suffix}"'
-        span = parse_range(request.headers.get('range'), size)
-        if span == 'invalid':
-            return Response(status_code=416, headers={**headers, 'Content-Range': f'bytes */{size}'})
-        start, end = span or (0, size - 1)
-
-        def chunks():
-            with open(path, 'rb') as f:
-                f.seek(start)
-                left = end - start + 1
-                while left > 0:
-                    block = f.read(min(CHUNK, left))
-                    if not block:
-                        break
-                    left -= len(block)
-                    yield block
-
-        headers['Content-Length'] = str(end - start + 1)
-        if span:
-            headers['Content-Range'] = f'bytes {start}-{end}/{size}'
-        return StreamingResponse(chunks(), status_code=206 if span else 200, media_type=AUDIO_TYPES.get(suffix, 'application/octet-stream'), headers=headers)
+        return ranged_file(request, path, AUDIO_TYPES.get(suffix, 'application/octet-stream'), headers)
 
     return router

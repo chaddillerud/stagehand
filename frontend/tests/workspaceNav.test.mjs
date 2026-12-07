@@ -31,5 +31,7 @@ test('navigation follows prepare / rehearse / perform and every entry is a real 
   // Perform must stay on the route the service worker serves without a network.
   assert.equal(NAV_ENTRIES.find(e=>e[1]==='Perform')[0],'/offline');
   const sw=readFileSync(new URL('../public/stagehand-sw.js',import.meta.url),'utf8');
-  assert.match(sw,/url\.pathname !== '\/offline'/);
+  assert.match(sw,/url\.pathname === '\/offline'/);
+  // The teleprompter also opens from the cached app offline, so a reload at a venue shows its saved-copy link.
+  assert.match(sw,/startsWith\('\/prompter\/'\)/);
 });

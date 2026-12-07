@@ -59,6 +59,13 @@ def main():
         assert code==206 and len(part)==100 and h['Content-Range']==f'bytes 0-99/{size}' and part==data[:100],(code,h)
         code,h,_=public(link+'/audio/0?download=1');assert code==200 and 'attachment' in h.get('Content-Disposition','')
         assert public(link+'/audio/0',{'Range':f'bytes={size+5}-'})[0]==416
+        # The owner's own player (library, Practice Mode) gets byte ranges too: seeking without re-downloading, and iOS playback.
+        name=request('GET','/api/songs/'+a['id'])['audio_file']
+        code,h,whole=public('/api/audio/'+name,{'Authorization':AUTH});assert code==200 and whole==data and h.get('Accept-Ranges')=='bytes',(code,h)
+        code,h,part=public('/api/audio/'+name,{'Authorization':AUTH,'Range':'bytes=100-199'})
+        assert code==206 and part==data[100:200] and h['Content-Range']==f'bytes 100-199/{size}',(code,h)
+        assert public('/api/audio/'+name,{'Authorization':AUTH,'Range':f'bytes={size}-'})[0]==416
+        assert public('/api/audio/'+name)[0]==401 and public('/api/audio/..%2Fserver.py',{'Authorization':AUTH})[0]==404
         for path in (link+'/audio/1',link+'/audio/2',link+'/audio/-1'): assert public(path)[0] in (404,422),path
         assert public(link,method='POST')[0] in (403,405)
         assert public('/share/'+'A'*32)[0]==404 and public('/share/short')[0]==404

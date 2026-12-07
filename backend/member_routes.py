@@ -622,6 +622,9 @@ def build_member_router(db, media_root):
         if path.is_symlink() or not path.is_file():
             raise HTTPException(404,'Media not found.')
         # Original PDFs are attachments, not same-origin executable documents.
+        if kind=='audio':
+            from media_response import ranged_file
+            return ranged_file(request,path,mime,SECURITY_HEADERS)
         return FileResponse(path,media_type=mime,filename=filename,headers=SECURITY_HEADERS)
 
     return router

@@ -31,6 +31,7 @@ export default function Dashboard() {
   const [audioTarget, setAudioTarget] = useState(null);
   const [dragDepth, setDragDepth] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Keyboard shortcut listener
@@ -69,10 +70,12 @@ export default function Dashboard() {
       const [songsRes, statusRes] = await Promise.all([axios.get(`${API}/songs`), axios.get(`${API}/song-audio-status`).catch(() => ({ data: { missing: [] } }))]);
       setSongs(songsRes.data);
       setMissingAudio(new Set(statusRes.data.missing || []));
+      setLoadFailed(false);
       setLoading(false);
     } catch (error) {
       console.error("Error loading data:", error);
-      toast.error("Failed to load data");
+      // An empty library after a failed load looks like the songs were deleted: say what happened and offer a retry.
+      setLoadFailed(true);
       setLoading(false);
     }
   };
@@ -285,7 +288,7 @@ export default function Dashboard() {
             <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-12 text-center">
               <Music size={48} className="mx-auto mb-4 text-zinc-700" strokeWidth={1.5} />
               <p className="text-zinc-500">
-                {searchQuery ? `No songs matching "${searchQuery}"` : (focus.id?"No songs in this band focus. Assign songs in Repertoire or select All bands.":"No songs yet. Create or import one!")}
+                {loadFailed ? <span data-testid="library-load-failed">Could not load the library (your songs are safe). <button className="underline text-amber-300" onClick={()=>{setLoading(true);loadData();}}>Try again</button></span> : searchQuery ? `No songs matching "${searchQuery}"` : (focus.id?"No songs in this band focus. Assign songs in Repertoire or select All bands.":"No songs yet. Create or import one!")}
               </p>
             </div>
           ) : (

@@ -1,5 +1,5 @@
 /* Stagehand: app shell only. Never cache API responses or recordings. */
-const CACHE = 'stagehand-shell-v2.0.19';
+const CACHE = 'stagehand-shell-v2.0.20';
 const SHELL = '/index.html';
 const isStatic = (path) => /^\/static\/[a-zA-Z0-9._/-]+$/.test(path);
 async function verified(url, type) {
@@ -32,8 +32,10 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/api' || url.pathname === '/healthz') return;
   if (req.mode === 'navigate') {
-    // Only the explicit offline player may bypass the network when unreachable.
-    if (url.pathname !== '/offline' && !url.pathname.startsWith('/offline/')) return;
+    // The offline player and the teleprompter open from the cached app when the network is unreachable
+    // (the teleprompter then offers the set's saved copy). Other pages need the server anyway.
+    const offlineCapable = url.pathname === '/offline' || url.pathname.startsWith('/offline/') || url.pathname.startsWith('/prompter/');
+    if (!offlineCapable) return;
     event.respondWith(fetch(req).catch(async () => (await (await caches.open(CACHE)).match(SHELL)) || Response.error()));
   } else if (isStatic(url.pathname)) {
     event.respondWith((async () => (await (await caches.open(CACHE)).match(url.pathname)) || fetch(req))());

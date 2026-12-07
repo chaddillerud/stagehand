@@ -59,7 +59,7 @@ export default function Repertoire(){
   const [linkOpen,setLinkOpen]=useState(false);
   const [selected,setSelected]=useState([]),[bulkBand,setBulkBand]=useState(''),[bulkTag,setBulkTag]=useState(''),[busy,setBusy]=useState(false);
   const bandId=focus.id;
-  const load=async signal=>{const get=p=>axios.get(API+p,{signal}).then(r=>r.data);const [songs,setlists,w,rehearsals]=await Promise.all([get('/songs'),get('/setlists'),get('/gig-management'),get('/rehearsals')]);if(!signal?.aborted)setData({songs,setlists,bands:w.bands||[],gigs:w.gigs||[],rehearsals});};
+  const load=async signal=>{const get=p=>axios.get(API+p,{signal}).then(r=>r.data);const [songs,setlists,w,rehearsals]=await Promise.all([get('/songs?history=1'),get('/setlists'),get('/gig-management'),get('/rehearsals')]);if(!signal?.aborted)setData({songs,setlists,bands:w.bands||[],gigs:w.gigs||[],rehearsals});};
   useEffect(()=>{const c=new AbortController();load(c.signal).catch(()=>{if(!c.signal.aborted)setError('Could not load the complete repertoire. Retry when connected.');}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[]);
   useEffect(()=>{if(!dirty&&!busy)return;const guard=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',guard);return()=>window.removeEventListener('beforeunload',guard);},[dirty,busy]);
   const rows=useMemo(()=>repertoireRows({...data,bandId}),[data,bandId]);

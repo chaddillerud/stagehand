@@ -1,4 +1,5 @@
-from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Query
+from fastapi import FastAPI, APIRouter, HTTPException, UploadFile, File, Query, Request
+from media_response import ranged_file, audio_type
 from fastapi.responses import FileResponse, JSONResponse
 from build_version import build_version
 import chord_detect
@@ -206,8 +207,9 @@ async def create_song(input: SongCreate):
     return song_obj
 
 @api_router.get("/songs", response_model=List[Song])
-async def get_songs():
-    songs = await db.songs.find({}, {"_id": 0}).to_list(length=None)
+async def get_songs(history: bool = False):
+    """Every song. Past lyric revisions (up to 10 per song) are left out unless ?history=1: only Repertoire shows them."""
+    songs = await db.songs.find({}, {"_id": 0} if history else {"_id": 0, "lyric_history": 0}).to_list(length=None)
 
     for song in songs:
         if isinstance(song['created_at'], str):
@@ -870,39 +872,16 @@ async def delete_song_audio(song_id: str):
 
 
 @api_router.get("/audio/{filename}")
-async def get_audio_file(filename: str):
-    """Stream an audio file"""
-
-    # Validate filename (prevent path traversal)
-    if "/" in filename or "\\" in filename or ".." in filename:
-        raise HTTPException(status_code=400, detail="Invalid filename")
-
+async def get_audio_file(filename: str, request: Request):
+    """Stream an audio file, with byte ranges so players can seek (and iOS will play it)."""
     from backup_archive import safe_audio
     if not safe_audio(filename):
         raise HTTPException(status_code=404, detail="Audio file not found")
     audio_path = AUDIO_STORAGE_DIR / filename
-
-    if not audio_path.exists():
+    if audio_path.is_symlink() or not audio_path.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found")
-
-    # Determine media type
-    ext = audio_path.suffix.lower()
-    media_types = {
-        '.mp3': 'audio/mpeg',
-        '.wav': 'audio/wav',
-        '.m4a': 'audio/mp4',
-        '.mp4': 'audio/mp4',
-        '.ogg': 'audio/ogg',
-        '.flac': 'audio/flac',
-        '.aac': 'audio/aac'
-    }
-    media_type = media_types.get(ext, 'audio/mpeg')
-
-    return FileResponse(
-        path=audio_path,
-        media_type=media_type,
-        filename=filename
-    )
+    return ranged_file(request, audio_path, audio_type(filename),
+                       {'Content-Disposition': f'inline; filename="{filename}"'})
 
 @api_router.post("/songs/transcribe-audio", status_code=201)
 async def transcribe_audio(file: UploadFile = File(...)):
