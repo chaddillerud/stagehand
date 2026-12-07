@@ -58,6 +58,24 @@ class LyricRevision(BaseModel):
     lyrics: str = Field(max_length=100000)
     saved_at: datetime
 
+class ScrollLearned(BaseModel):
+    speed: float = Field(ge=0.5, le=3)
+    plays: int = Field(ge=0, le=100000)
+    at: str = Field(default="", max_length=40)
+
+
+class ObservedLength(BaseModel):
+    seconds: int = Field(ge=30, le=1800)
+    plays: int = Field(ge=0, le=100000)
+    at: str = Field(default="", max_length=40)
+
+
+class ChordDraft(BaseModel):
+    chart: str = Field(default="", max_length=100000)
+    key: str = Field(default="", max_length=20)
+    at: str = Field(default="", max_length=40)
+
+
 class Song(BaseModel):
     band_repertoire: dict[BandId, BandProfile] = Field(default_factory=dict, max_length=100)
     performance_display: str = Field(default="lyrics", pattern=r"^(auto|lyrics|chart|pdf|tab)$")
@@ -90,6 +108,11 @@ class Song(BaseModel):
     scroll_speed: float = 1.0  # Legacy: single scroll speed (kept for backwards compat)
     scroll_speeds: dict = Field(default_factory=lambda: {"small": 1.0, "medium": 1.0, "large": 1.0, "xlarge": 1.0})  # Per font-size scroll speeds
     auto_scroll: bool = True  # Per-song auto-scroll setting
+    # Learned from use (teleprompter): scroll speed corrections and the band's real length of the song.
+    scroll_learned: Optional[ScrollLearned] = None
+    observed_seconds: Optional[ObservedLength] = None
+    # The automatic chord chart as detected, kept to measure how much it gets corrected.
+    chord_draft: Optional[ChordDraft] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -141,6 +164,8 @@ class SongUpdate(BaseModel):
     scroll_speed: Optional[float] = None
     scroll_speeds: Optional[dict] = None
     auto_scroll: Optional[bool] = None
+    scroll_learned: Optional[ScrollLearned] = None
+    observed_seconds: Optional[ObservedLength] = None
 
 class SetList(BaseModel):
     band: str = Field(default="", max_length=100)
@@ -286,9 +311,25 @@ async def delete_song(song_id: str):
     await db.songs.delete_one({"id": song_id})
     await db.setlists.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}, "$set": {"updated_at": now}})
     # Planned (not yet held) rehearsals drop it, so the plan stays editable; past outcomes are history and stay.
-    await db.stagehand_rehearsals.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}})
+    await db.stagehand_rehearsals.update_many({"song_ids": song_id, "status": {"$ne": "completed"}}, {"$pull": {"song_ids": song_id}})
     await db.songs.update_many({"arrangement_of": song_id}, {"$set": {"arrangement_of": ""}})
     return {"message": "Song deleted. You can restore it from Backup > Recently deleted for 30 days."}
+
+
+@api_router.get("/chord-accuracy")
+async def chord_accuracy():
+    """How well automatic chord detection does on this band's songs: each detected draft compared with the chart
+    as it is now (after the musician's corrections). Used to tune chord_detect against real recordings."""
+    rows = await db.songs.find({"chord_draft.chart": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "name": 1, "chord_chart": 1, "chord_draft": 1}).to_list(length=None)
+    songs = []
+    for r in rows:
+        stats = chord_detect.draft_agreement(r["chord_draft"]["chart"], r.get("chord_chart") or "")
+        if stats["score"] is not None:
+            songs.append({"id": r["id"], "name": r.get("name", ""), "detected_at": r["chord_draft"].get("at", ""), **stats})
+    scores = [s["score"] for s in songs]
+    return {"songs": sorted(songs, key=lambda s: s["score"]), "count": len(songs),
+            "average": round(sum(scores) / len(scores), 3) if scores else None,
+            "untouched": sum(1 for s in songs if s["score"] == 1.0)}
 
 
 @api_router.get("/deleted-songs")
@@ -539,6 +580,7 @@ async def chords_from_audio(song_id: str, apply: bool = False, replace: bool = F
             "chart_key": result["chart_key"],
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
+        update["chord_draft"] = {"chart": result["chord_chart"], "key": result["chart_key"], "at": update["updated_at"]}
         if DRAFT_CHORD_NOTE not in notes:
             update["notes"] = f"{notes}\n\n{note}".strip()[:10000]
         if not (song.get("key") or "").strip() and result["key"]:
@@ -765,6 +807,7 @@ async def create_song_from_link(request: LinkImportRequest):
                         chart = chord_detect.chordpro(analysis, words, lines)
                     if chart:
                         fields["chord_chart"] = chart[:100000]
+                        fields["chord_draft"] = {"chart": chart[:100000], "key": analysis.key or "", "at": datetime.now(timezone.utc).isoformat()}
                         note = DRAFT_CHORD_NOTE if fields["lyrics"] else DRAFT_CHORD_NOTE + " " + NO_LYRICS_NOTE
                         fields["notes"] = f"{fields['notes']}\n\n{note}"[:10000]
                     if analysis.key:
