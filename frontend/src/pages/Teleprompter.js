@@ -11,6 +11,8 @@ import {readPosition,writePosition,restoreOnlineIndex,restoreMessage} from "../p
 import ConnectionBadge from "../components/ConnectionBadge";
 import {useBandFocus} from "../components/BandFocus";
 import ChordChart from "../components/ChordChart";
+import SongStructure from "../components/SongStructure";
+import {songTiming,timePoints,yAt,tAt} from "../lineTiming.mjs";
 import TabView from "../components/TabView";
 import ScoreView from "../components/ScoreView";
 import {DISPLAY_OPTIONS,resolveDisplay,displayName} from "../performanceDisplay.mjs";
@@ -19,7 +21,7 @@ import PedalSettings from "../components/PedalSettings";
 import {isScroll,scrollElement} from "../pedals.mjs";
 import {scrollFrameSeconds,songScrollSpeed,scrollSeconds,expectedSeconds,learnFromPlay} from "../scrollTiming.mjs";
 import buildInfo from "../buildInfo.json";
-import { normalizeKey, compatibleKeys } from "../chords.mjs";
+import { normalizeKey, compatibleKeys, chartOptions } from "../chords.mjs";
 import YouTubeTrack, {youtubeIdFromUrl} from "../components/YouTubeTrack";
 import {
   Play,
@@ -74,6 +76,7 @@ export default function Teleprompter() {
   const [preparingOffline,setPreparingOffline]=useState(false);
   const [chartNotation, setChartNotation] = useState('chords');
   const [chordScale, setChordScale] = useState(0.8);
+  const [showStructure, setShowStructure] = useState(() => localStorage.getItem('stagehand.structureBox') !== 'off');
   const [stageView,setStageView]=useState(false);
   const [stageLocked,setStageLocked]=useState(false);
   const [manualMode,setManualMode]=useState(false);
@@ -90,6 +93,9 @@ export default function Teleprompter() {
   const [countIn, setCountIn] = useState('none'); // none, 4, 8 beats
   const [isCountingIn, setIsCountingIn] = useState(false);
   const [countInBeats, setCountInBeats] = useState(0);
+  const [countInTotal, setCountInTotal] = useState(4);
+  // The song clock for lyrics timed to a recording (seconds into the song); kept across scroll-loop restarts.
+  const timedClockRef = useRef({songId: null, seconds: 0});
   const [scrollPaused, setScrollPaused] = useState(false); // For [Solo:8] style pauses
   const [editMode, setEditMode] = useState(false); // Edit lyrics on the fly
   const [editingLyrics, setEditingLyrics] = useState(""); // Temp lyrics while editing
@@ -330,6 +336,46 @@ export default function Teleprompter() {
     // Chart scrolling is duration-based; lyric-specific timed markers are not applied.
     const pauseMarkers = usingChart ? [] : parsePauseMarkers(currentSong.lyrics);
 
+    // Lyrics timed to the song's recording: the line being sung stays near the top third, on the song's own clock
+    // (the practice track's position while it plays). Scrolling by hand or pedal moves the clock to match.
+    const timing = usingChart ? null : songTiming(currentSong);
+    if (timing) {
+      const box = container.getBoundingClientRect();
+      const tops = [];
+      container.querySelectorAll('[data-lyric-line]').forEach(node => { tops[Number(node.dataset.lyricLine)] = node.getBoundingClientRect().top - box.top + container.scrollTop; });
+      const points = timePoints(tops, timing.times);
+      if (points.length >= 2) {
+        const clock = timedClockRef.current;
+        if (clock.songId !== currentSong.id) { clock.songId = currentSong.id; clock.seconds = 0; }
+        const focus = container.clientHeight * 0.35;
+        let last = performance.now(), placed = container.scrollTop;
+        const timedStep = (now) => {
+          const el = lyricsRef.current;
+          if (el) {
+            const dt = scrollFrameSeconds(last, now, document.visibilityState);
+            last = now;
+            const audio = practiceMode && audioRef.current && !audioRef.current.paused ? audioRef.current : null;
+            if (audio) clock.seconds = audio.currentTime;
+            else if (Math.abs(el.scrollTop - placed) > 24) clock.seconds = tAt(points, el.scrollTop + focus);
+            else clock.seconds += dt;
+            if (playTraceRef.current.songId === currentSong.id) playTraceRef.current.scrolling += dt;
+            const y = yAt(points, clock.seconds);
+            const target = y === null ? 0 : Math.max(0, Math.min(el.scrollHeight - el.clientHeight, y - focus));
+            el.scrollTop += (target - el.scrollTop) * Math.min(1, dt * 5);
+            placed = el.scrollTop;
+          }
+          autoScrollIntervalRef.current = requestAnimationFrame(timedStep);
+        };
+        autoScrollIntervalRef.current = requestAnimationFrame(timedStep);
+        return () => {
+          if (autoScrollIntervalRef.current) {
+            cancelAnimationFrame(autoScrollIntervalRef.current);
+            autoScrollIntervalRef.current = null;
+          }
+        };
+      }
+    }
+
     // Calculate approximate scroll position for each marker based on line position
     const lyricsLines = (currentSong.lyrics || '').split('\n').length;
     const pixelsPerLine = totalScrollHeight / Math.max(lyricsLines, 1);
@@ -416,7 +462,7 @@ export default function Teleprompter() {
       }
       // Don't clear pauseTimeoutRef here - let the resume timeout complete
     };
-  }, [manualMode, stageView, stageLocked, stageMargin, isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, displayOverride, chartNotation, chordScale, fontSize, orientation]);
+  }, [manualMode, stageView, stageLocked, stageMargin, isPlaying, autoScrollEnabled, currentIndex, scrollSpeed, songs, scrollPaused, displayOverride, chartNotation, chordScale, fontSize, orientation, practiceMode, showStructure]);
 
   useEffect(() => {
     // Calculate total time for set list
@@ -571,12 +617,14 @@ export default function Teleprompter() {
 
     setIsCountingIn(true);
     setCountInBeats(numBeats);
+    setCountInTotal(numBeats);
+    const click = clickTrackEnabled ? playClick : () => {};
 
     const msPerBeat = 60000 / bpm;
     let beatsRemaining = numBeats;
 
     // Play first beat immediately
-    playClick(true);
+    click(true);
     beatsRemaining--;
     setCountInBeats(beatsRemaining);
 
@@ -591,7 +639,7 @@ export default function Teleprompter() {
       }
 
       const isAccent = (numBeats - beatsRemaining) % 4 === 0;
-      playClick(isAccent);
+      click(isAccent);
       beatsRemaining--;
       setCountInBeats(beatsRemaining);
     }, msPerBeat);
@@ -710,6 +758,7 @@ export default function Teleprompter() {
 
     // Reset this song's timer and scroll
     freshTrace(currentSong?.id);
+    timedClockRef.current = {songId: currentSong?.id, seconds: 0};
     setElapsedTime(0);
     setScrollPaused(false);
     lastPauseMarkerRef.current = null;
@@ -718,7 +767,8 @@ export default function Teleprompter() {
     }
 
     // If count-in is enabled and we have BPM, do count-in first
-    if (countInBeatsNum > 0 && bpm > 0 && clickTrackEnabled) {
+    // The count-in is visual (silent to the audience); it clicks only when the click track is on.
+    if (countInBeatsNum > 0 && bpm > 0) {
       doCountIn(bpm, countInBeatsNum, () => {
         // After count-in, start playing
         setIsPlaying(true);
@@ -742,6 +792,7 @@ export default function Teleprompter() {
   // Stops and rewinds the current song; the place in the set is kept (Esc on a keyboard used to jump to song 1).
   const stop = () => {
     cancelCountIn();
+    timedClockRef.current = {songId: songs[currentIndex]?.id, seconds: 0};
     freshTrace(songs[currentIndex]?.id);
     setIsPlaying(false);
     setElapsedTime(0);
@@ -805,7 +856,8 @@ export default function Teleprompter() {
     const learned = learnFromPlay(song, {playingSeconds: trace.playing, scrollingSeconds: trace.scrolling,
       autoSeconds: trace.scrolling + trace.paused, pauseSeconds: trace.pauseTotal}, scrollSpeed);
     const changes = {}, at = new Date().toISOString();
-    if (learned.scroll) {
+    const timed = resolveDisplay(song, displayOverride) === "lyrics" && !!songTiming(song); // scrolls on the song's clock, not a speed
+    if (learned.scroll && !timed) {
       changes.scroll_speeds = {...(song.scroll_speeds || {}), [fontSize]: learned.scroll.speed};
       changes.scroll_learned = {...learned.scroll, at};
     }
@@ -1302,16 +1354,15 @@ export default function Teleprompter() {
       </div>
 
       {/* Count-In Overlay */}
+      {/* A bar across the top, so the first lines stay readable while the beat is shown. */}
       {isCountingIn && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90">
-          <div className="text-center">
-            <div className="text-9xl font-mono font-bold text-yellow-400 animate-pulse">
-              {countInBeats}
-            </div>
-            <div className="text-2xl text-zinc-400 font-oswald uppercase tracking-wider mt-4">
-              Count In
-            </div>
-          </div>
+        <div role="status" aria-label={`Count-in, beat ${countInTotal - countInBeats} of ${countInTotal}`}
+          className="fixed inset-x-0 top-0 z-50 pointer-events-none flex items-center justify-center gap-3 bg-black/85 py-3 border-b border-yellow-400/40">
+          {Array.from({ length: countInTotal }, (_, i) => {
+            const done = i < countInTotal - countInBeats, current = i === countInTotal - countInBeats - 1;
+            return <span key={i} className={`rounded-full transition-all ${current ? 'w-10 h-10 bg-yellow-400' : done ? 'w-6 h-6 bg-yellow-400/60' : 'w-6 h-6 border-2 border-zinc-600'}`} />;
+          })}
+          <span className="ml-3 text-sm text-zinc-400 font-oswald uppercase tracking-wider">Count in</span>
         </div>
       )}
 
@@ -1339,6 +1390,7 @@ export default function Teleprompter() {
               </span>
               {showingScore ? <span>ORIGINAL PDF · PEDAL SCROLL</span> : showingTab ? <span>TABLATURE · ORIGINAL FINGERING</span> : showingChart ? <span>CHART: {chartTargetKey || 'original key unspecified'}{chartNotation === 'numbers' ? ' · NASHVILLE' : ''}{currentSong.key && chartTargetKey !== normalizeKey(currentSong.key) ? ` (library: ${currentSong.key})` : ''}</span> : currentSong.key && <span>KEY: {currentSong.key}</span>}
               {currentSong.tempo && <span>BPM: {currentSong.tempo}</span>}
+              {resolvedDisplay === "lyrics" && songTiming(currentSong) && <span title="Lines scroll in time with the song's recording">TIMED TO RECORDING</span>}
               {currentSong.duration && <span>DUR: {currentSong.duration}</span>}
             </div>
 
@@ -1388,26 +1440,22 @@ export default function Teleprompter() {
             </div>
           ) : (
             <>
+              {showStructure && !showingScore && !showingTab && currentSong.chord_chart && <SongStructure chart={currentSong.chord_chart} options={chartOptions(chartSourceKey, chartTargetKey, 0, chartNotation)} light={displayMode === 'daylight'} />}
               {/* Lyrics Display */}
               <div className={`${orientStyles.lyrics} font-mono font-bold leading-snug whitespace-pre-wrap break-words hyphens-auto`}>
                 {showingScore ? <ScoreView song={currentSong}/> : showingTab ? <TabView text={currentSong.tab_text} font={{small:18,medium:24,large:30,xlarge:36}[fontSize]||24}/> : showingChart ? (
                   <ChordChart source={currentSong.chord_chart} sourceKey={chartSourceKey} targetKey={chartTargetKey} mode={chartNotation} chordScale={chordScale} light={displayMode === 'daylight'} />
                 ) : currentSong.lyrics ? (
                   // Render lyrics with highlighted pause markers
-                  currentSong.lyrics.split(/(\[[^\]:]+:\d+\])/gi).map((part, index) => {
-                    // Check if this part is a pause marker
-                    if (/^\[[^\]:]+:\d+\]$/i.test(part)) {
-                      return (
-                        <span
-                          key={index}
-                          className="text-yellow-400 bg-yellow-400/20 px-2 py-0.5 rounded"
-                        >
-                          {part}
-                        </span>
-                      );
-                    }
-                    return <span key={index}>{part}</span>;
-                  })
+                  // One element per line (timed scrolling finds each line's position); pause markers highlighted.
+                  currentSong.lyrics.replace(/\r\n?/g, '\n').split('\n').map((line, lineIndex) => (
+                    <div key={lineIndex} data-lyric-line={lineIndex}>
+                      {line ? line.split(/(\[[^\]:]+:\d+\])/gi).map((part, index) =>
+                        /^\[[^\]:]+:\d+\]$/i.test(part)
+                          ? <span key={index} className="text-yellow-400 bg-yellow-400/20 px-2 py-0.5 rounded">{part}</span>
+                          : <span key={index}>{part}</span>) : ' '}
+                    </div>
+                  ))
                 ) : (
                   <div className={`${displayMode === 'daylight' ? 'text-zinc-300' : 'text-zinc-700'} italic`}>No lyrics available</div>
                 )}
@@ -1659,6 +1707,37 @@ export default function Teleprompter() {
               </button>
             </div>
 
+                {/* Count-In */}
+                <div className="p-3 bg-zinc-950 border border-zinc-800">
+                  <div className="text-sm text-white mb-2">Count-In <span className="text-zinc-500">(visual; clicks only with the click track)</span></div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { value: 'none', label: 'None' },
+                      { value: '4', label: '4 Beats' },
+                      { value: '8', label: '8 Beats' }
+                    ].map(option => (
+                      <button
+                        key={option.value}
+                        data-testid={`count-in-${option.value}`}
+                        onClick={() => setCountIn(option.value)}
+                        className={`py-2 px-3 text-xs font-mono transition-all border ${
+                          countIn === option.value
+                            ? 'border-yellow-400 bg-yellow-400/20 text-yellow-400'
+                            : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-zinc-600'
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-2">
+                    {songs[currentIndex]?.tempo ? (
+                    <span className="text-green-500">✓ Current song: {songs[currentIndex].tempo} BPM</span>
+                  ) : (
+                    <span className="text-yellow-500">⚠ Current song has no BPM set</span>
+                  )}
+                </div>
+              </div>
             {/* Count-In Selection */}
             {clickTrackEnabled && (
               <>
@@ -1716,42 +1795,12 @@ export default function Teleprompter() {
                   </div>
                 )}
 
-                {/* Count-In */}
-                <div className="p-3 bg-zinc-950 border border-zinc-800">
-                  <div className="text-sm text-white mb-2">Count-In</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { value: 'none', label: 'None' },
-                      { value: '4', label: '4 Beats' },
-                      { value: '8', label: '8 Beats' }
-                    ].map(option => (
-                      <button
-                        key={option.value}
-                        data-testid={`count-in-${option.value}`}
-                        onClick={() => setCountIn(option.value)}
-                        className={`py-2 px-3 text-xs font-mono transition-all border ${
-                          countIn === option.value
-                            ? 'border-yellow-400 bg-yellow-400/20 text-yellow-400'
-                            : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-zinc-600'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="text-xs text-zinc-500 mt-2">
-                    {songs[currentIndex]?.tempo ? (
-                    <span className="text-green-500">✓ Current song: {songs[currentIndex].tempo} BPM</span>
-                  ) : (
-                    <span className="text-yellow-500">⚠ Current song has no BPM set</span>
-                  )}
-                </div>
-              </div>
               </>
             )}
           </div>
 
           <div className="mb-4 pt-4 border-t border-zinc-800 space-y-3 text-sm text-zinc-300">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showStructure} onChange={e=>{setShowStructure(e.target.checked);localStorage.setItem('stagehand.structureBox',e.target.checked?'on':'off');}}/>Song structure box (parts and chords above the chart, for charts that label their parts)</label>
             <label className="block">Performance display<select className="block w-full bg-zinc-900 border border-zinc-700 p-2 mt-1" value={displayOverride} disabled={isPlaying||scrollPaused||isCountingIn||editMode} onChange={e=>{setDisplayOverride(e.target.value);if(lyricsRef.current)lyricsRef.current.scrollTop=0;}}><option value="song">Use each song's preference</option>{DISPLAY_OPTIONS.map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
             <p className="text-xs text-zinc-400">Currently displaying: {displayName(resolvedDisplay)}. Override applies to this performance only. Original PDFs use manual/pedal scrolling; missing formats fall back to available content.</p>
             {showingChart&&<><label className="flex flex-wrap gap-2 items-center">Notation <select className="bg-zinc-900 border border-zinc-700 p-2" value={chartNotation} disabled={isPlaying||scrollPaused||isCountingIn||editMode} onChange={e=>setChartNotation(e.target.value)}><option value="chords">Chords</option><option value="numbers">Nashville numbers</option></select></label><label className="flex gap-2 items-center">Chord size <input type="range" min="0.55" max="1.2" step="0.05" value={chordScale} disabled={isPlaying||scrollPaused||isCountingIn||editMode} onChange={e=>setChordScale(Number(e.target.value))}/></label></>}

@@ -14,6 +14,7 @@ import {DISPLAY_OPTIONS} from "../performanceDisplay.mjs";
 import {normalizeTab} from "../tabs.mjs";
 import { existingSongToast } from "../components/MergeDuplicates";
 import ChordSheetPaste from "../components/ChordSheetPaste";
+import { songTiming } from "../lineTiming.mjs";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -211,6 +212,26 @@ export default function SongEditor() {
   };
   // A pasted chord sheet fills the chart, lyrics and key, then saves. Existing lyrics or a chart are replaced only when confirmed.
   const [saveAfterSheet,setSaveAfterSheet]=useState(false);
+  const [lookingUp,setLookingUp]=useState(false),[timing,setTiming]=useState(false);
+  // Tempo and length from the public catalogue, only into blank fields (the server never overwrites a value).
+  const lookupDetails=async()=>{
+    setLookingUp(true);
+    try{
+      const {data}=await axios.post(`${API}/songs/${id}/lookup-details`);const f=data.filled||{};
+      if(f.tempo&&!tempo)setTempo(f.tempo);if(f.duration&&!duration)setDuration(f.duration);
+      setLoaded(old=>old?{...old,...f}:old);
+      toast[Object.keys(f).length?'success':'info'](Object.keys(f).length?`Filled ${[f.tempo&&`tempo ${f.tempo} BPM`,f.duration&&`length ${f.duration}`].filter(Boolean).join(' and ')}.`:'No tempo or length found for this title and artist.');
+    }catch(e){toast.error(typeof e.response?.data?.detail==='string'?e.response.data.detail:'Could not look up the song');}
+    finally{setLookingUp(false);}
+  };
+  // When each word is sung in the attached recording, so lyric lines scroll in time with it in the teleprompter.
+  const timeLyrics=async()=>{
+    setTiming(true);
+    try{await axios.post(`${API}/songs/${id}/time-lyrics`);const fresh=(await axios.get(`${API}/songs/${id}`)).data;setLoaded(old=>old?{...old,word_times:fresh.word_times}:old);toast.success('Lyrics timed to the recording.');}
+    catch(e){toast.error(typeof e.response?.data?.detail==='string'?e.response.data.detail:'Could not time the lyrics');}
+    finally{setTiming(false);}
+  };
+  const lyricTiming=loaded?.word_times?.length?songTiming({...loaded,lyrics}):null;
   const applySheet=(sheet)=>{
     const replaceLyrics=!lyrics.trim()||lyrics.trim()===sheet.lyrics.trim()||window.confirm('This song already has lyrics. Replace them with the lyrics from the chord sheet?');
     const replaceChart=!chart.trim()||window.confirm('This song already has a chord chart. Replace it with the chord sheet?');
@@ -384,6 +405,7 @@ export default function SongEditor() {
                   />
                 </div>
               </div>
+              {!isNew&&artist.trim()&&(!tempo.trim()||!duration.trim())&&<button type="button" onClick={lookupDetails} disabled={lookingUp} className="mt-3 btn-secondary rounded p-2 text-sm">{lookingUp&&<Loader2 size={14} className="inline animate-spin mr-2"/>}Look up tempo &amp; length</button>}
             </div>
           </div>
 
@@ -421,6 +443,10 @@ export default function SongEditor() {
             <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Editable chord chart {chart?'· saved/draft':'· empty'}</summary><label className="block">Chord-shape key<input value={chartKey} onChange={e=>setChartKey(e.target.value)} placeholder="G or Am" className="block bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={8}/></label><textarea aria-label="ChordPro chart" value={chart} onChange={e=>setChart(e.target.value)} rows={14} maxLength={100000} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono" placeholder="[G]Your own lyrics with chords"/><div className="flex gap-3 flex-wrap"><label className="btn-secondary rounded p-2">Load ChordPro<input type="file" accept=".cho,.chopro,.chordpro,.crd,.txt" className="block" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;if(chart&&!window.confirm('Replace the chart draft?'))return;try{setChart(normalizeTab(await f.text()));}catch(err){toast.error(err.message);}}}/></label>{!isNew&&<a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" className="btn-secondary rounded p-2">Advanced transpose / print (saved chart)</a>}{!isNew&&<div className="w-full rounded border border-zinc-700 p-2 space-y-2"><div className="font-semibold">Chords from a recording{detecting&&<Loader2 size={16} className="inline animate-spin ml-2"/>}</div><p className="text-xs text-zinc-400">Detects guitar chords and places them over this song's lyrics. A draft to check by ear.</p><div className="flex gap-3 flex-wrap items-center">{audioFile&&<button type="button" className="btn-secondary rounded p-2" disabled={detecting} onClick={()=>chordsFromRecording(null)}>Use attached recording</button>}<label className="btn-secondary rounded p-2">Choose recording<input type="file" accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.aac,audio/*" className="block" disabled={detecting} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)chordsFromRecording(f);}}/></label></div></div>}</div>{chart&&<ChordChart source={chart} sourceKey={chartKey} targetKey={chartKey}/>}</details>
             <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Tablature / raw chord sheet {tab?'· saved/draft':'· empty'}</summary><label>Source link<input value={source} onChange={e=>setSource(e.target.value)} className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={2000}/></label><textarea aria-label="Tablature" wrap="off" rows={12} maxLength={100000} value={tab} onChange={e=>setTab(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono whitespace-pre"/>{tab&&<TabView text={tab}/>}</details>
           {!isNew&&loaded&&(!lyrics.trim()||!chart.trim())&&<ChordSheetPaste name={name} artist={artist} onSheet={applySheet} focus={location.hash==='#chord-sheet'}/>}
+          {!isNew&&audioFile&&lyrics.trim()&&<div className="rounded-xl border border-zinc-800 p-3 flex flex-wrap items-center gap-3 text-sm">
+            <span className="flex-1 min-w-48 text-zinc-400">{lyricTiming?`Lines scroll in time with the recording in the teleprompter (${Math.round(lyricTiming.coverage*100)}% of words matched).`:loaded?.word_times?.length?'The timing no longer fits these lyrics. Time them again after big changes.':'Time the lyrics to the recording so lines scroll with the song.'}</span>
+            <button type="button" className="btn-secondary rounded p-2" disabled={timing} onClick={timeLyrics}>{timing&&<Loader2 size={14} className="inline animate-spin mr-2"/>}{loaded?.word_times?.length?'Time again from recording':'Time lyrics from recording'}</button>
+          </div>}
           {/* Lyrics Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">

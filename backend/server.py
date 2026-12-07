@@ -5,6 +5,7 @@ from build_version import build_version
 import chord_detect
 import link_import
 import song_identity
+import song_lookup
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -12,7 +13,7 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional
+from typing import List, Optional, Tuple
 import uuid
 import re
 from datetime import datetime, timedelta, timezone
@@ -113,6 +114,8 @@ class Song(BaseModel):
     observed_seconds: Optional[ObservedLength] = None
     # The automatic chord chart as detected, kept to measure how much it gets corrected.
     chord_draft: Optional[ChordDraft] = None
+    # When each sung word starts in the song's recording ([word, seconds]): lyric lines scroll in time with it.
+    word_times: List[Tuple[str, float]] = Field(default_factory=list, max_length=6000)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -166,6 +169,7 @@ class SongUpdate(BaseModel):
     auto_scroll: Optional[bool] = None
     scroll_learned: Optional[ScrollLearned] = None
     observed_seconds: Optional[ObservedLength] = None
+    word_times: Optional[List[Tuple[str, float]]] = Field(default=None, max_length=6000)
 
 class SetList(BaseModel):
     band: str = Field(default="", max_length=100)
@@ -217,6 +221,105 @@ async def ensure_new_song(name, artist, exclude_id=None, hint="Open it from the 
         raise HTTPException(status_code=409, detail=detail, headers={"X-Existing-Song": same["id"]})
 
 
+# Tempo and length from the public catalogue (song_lookup): filled only where the song has none.
+_lookup_tasks: set = set()
+
+
+async def fill_song_details(song_id: str) -> dict:
+    """Look up a song's tempo and length and set whichever is still blank. Returns what was filled."""
+    song = await db.songs.find_one({"id": song_id}, {"_id": 0, "name": 1, "artist": 1, "tempo": 1, "duration": 1})
+    if not song or (song.get("tempo") and song.get("duration")):
+        return {}
+    found = await song_lookup.lookup(song.get("name") or "", song.get("artist") or "")
+    filled = {}
+    for field in ("tempo", "duration"):
+        if found.get(field) and not song.get(field):
+            # Only if still blank now: the player may have typed one meanwhile.
+            outcome = await db.songs.update_one({"id": song_id, field: {"$in": [None, ""]}},
+                                                {"$set": {field: found[field], "updated_at": datetime.now(timezone.utc).isoformat()}})
+            if outcome.modified_count:
+                filled[field] = found[field]
+    return filled
+
+
+def schedule_details_lookup(song: dict) -> None:
+    """After a song is added: fill a blank tempo or length in the background (never delays or fails the add)."""
+    if not (song.get("artist") or "").strip() or (song.get("tempo") and song.get("duration")):
+        return
+
+    async def run():
+        try:
+            await fill_song_details(song["id"])
+        except Exception as e:
+            logger.info(f"Song details lookup skipped for {song['id']}: {e}")
+    task = asyncio.create_task(run())
+    _lookup_tasks.add(task)
+    task.add_done_callback(_lookup_tasks.discard)
+
+
+_lookup_all: dict = {"task": None, "checked": 0, "tempos": 0, "lengths": 0, "total": 0}
+
+
+@api_router.post("/songs/lookup-details", status_code=202)
+async def lookup_missing_details():
+    """Every song with an artist and a blank tempo or length: look both up in the background and fill the blanks."""
+    if _lookup_all["task"] and not _lookup_all["task"].done():
+        return {"running": True, "total": _lookup_all["total"], "message": "Already looking up tempos and lengths."}
+    songs = await db.songs.find({"artist": {"$nin": [None, ""]}, "$or": [{"tempo": {"$in": [None, ""]}}, {"duration": {"$in": [None, ""]}}]},
+                                {"_id": 0, "id": 1}).to_list(length=None)
+
+    async def run():
+        for song in songs:
+            try:
+                filled = await fill_song_details(song["id"])
+            except Exception as e:
+                logger.info(f"Song details lookup stopped: {e}")
+                return
+            _lookup_all["checked"] += 1
+            _lookup_all["tempos"] += "tempo" in filled
+            _lookup_all["lengths"] += "duration" in filled
+            await asyncio.sleep(0.25)  # stay well inside Deezer's request limit
+    _lookup_all.update(checked=0, tempos=0, lengths=0, total=len(songs), task=asyncio.create_task(run()))
+    return {"running": True, "total": len(songs),
+            "message": f"Looking up {len(songs)} songs. Tempos and lengths fill in over the next minute or two."}
+
+
+@api_router.get("/songs/lookup-details")
+async def lookup_missing_details_status():
+    task = _lookup_all["task"]
+    return {"running": bool(task and not task.done()), **{k: _lookup_all[k] for k in ("checked", "tempos", "lengths", "total")}}
+
+
+@api_router.post("/songs/{song_id}/lookup-details")
+async def lookup_song_details(song_id: str):
+    if not await db.songs.find_one({"id": song_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Song not found")
+    try:
+        filled = await fill_song_details(song_id)
+    except link_import.LinkError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"filled": filled}
+
+
+@api_router.post("/songs/{song_id}/time-lyrics")
+async def time_song_lyrics(song_id: str):
+    """Word timings from the song's recording (lyrics are not changed), so its lyric lines scroll in time."""
+    song = await db.songs.find_one({"id": song_id}, {"_id": 0, "audio_file": 1})
+    if not song:
+        raise HTTPException(status_code=404, detail="Song not found")
+    path = AUDIO_STORAGE_DIR / (song.get("audio_file") or "")
+    if not song.get("audio_file") or not path.is_file():
+        raise HTTPException(status_code=422, detail="Attach a recording of the song first.")
+    if not os.getenv("OPENAI_API_KEY"):
+        raise HTTPException(status_code=503, detail="Transcription is not set up on this server.")
+    _text, words, _lines = await transcribe_timed(path, f"song {song_id} timing")
+    times = word_times_from(words)
+    if not times:
+        raise HTTPException(status_code=422, detail="No singing was found in the recording.")
+    await db.songs.update_one({"id": song_id}, {"$set": {"word_times": times, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return {"words": len(times)}
+
+
 # Song Routes
 @api_router.post("/songs", response_model=Song, status_code=201)
 async def create_song(input: SongCreate):
@@ -229,6 +332,7 @@ async def create_song(input: SongCreate):
     doc['updated_at'] = doc['updated_at'].isoformat()
 
     await db.songs.insert_one(doc)
+    schedule_details_lookup(doc)
     return song_obj
 
 @api_router.get("/songs", response_model=List[Song])
@@ -406,6 +510,16 @@ whisper_timings = chord_detect.whisper_timings
 AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.mp4', '.ogg', '.flac', '.aac']
 
 
+def word_times_from(words) -> list:
+    """Whisper words ({'word','start'}) as stored on a song: [[word, seconds], ...]."""
+    out = []
+    for w in words or []:
+        word = str(w.get('word', '')).strip()[:40]
+        if word:
+            out.append([word, round(float(w.get('start', 0) or 0), 2)])
+    return out[:6000]
+
+
 async def transcribe_timed(path, label: str):
     """Whisper with word timings: (text, words, lines). Never raises; skipped when no key is configured."""
     if not os.getenv("OPENAI_API_KEY"):
@@ -501,6 +615,7 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         "duration": extracted_duration,
         "notes": "",
         "lyrics": transcribed_lyrics,
+        "word_times": word_times_from(words),
         "audio_file": audio_filename,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat()
@@ -797,6 +912,7 @@ async def create_song_from_link(request: LinkImportRequest):
                 fields["audio_file"] = audio_filename
                 fields["duration"] = fields["duration"] or audio_length
                 (text, words, lines), analysis = await asyncio.gather(transcribe_timed(audio_path, f"new song {song_id}"), detect_chords_in(audio_path))
+                fields["word_times"] = word_times_from(words)
                 if not fields["lyrics"] and text:
                     fields["lyrics"] = text
                     lyrics_source = "transcribed"
@@ -826,6 +942,7 @@ async def create_song_from_link(request: LinkImportRequest):
         song["updated_at"] = song["updated_at"].isoformat()
         await db.songs.insert_one(song)
         song.pop("_id", None)
+        schedule_details_lookup(song)
     if not created and not song.get("source_url"):
         # An existing song without a link gets this one (a YouTube link then plays in Practice Mode).
         await db.songs.update_one({"id": song["id"], "source_url": {"$in": [None, ""]}}, {"$set": {"source_url": details["source_url"]}})
@@ -893,29 +1010,18 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, replace_exis
 
     # Transcribe audio if requested
     transcribed_lyrics = None
+    words = []
     if transcribe:
-        try:
-            stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-            with open(audio_path, "rb") as audio_file:
-                response = await stt.audio.transcriptions.create(
-                    file=audio_file,
-                    model="whisper-1",
-                    response_format="text"
-                )
-            # Extract text from response
-            if isinstance(response, str):
-                transcribed_lyrics = response
-            else:
-                transcribed_lyrics = getattr(response, 'text', str(response))
-            logger.info(f"Transcribed audio for song {song_id}")
-        except Exception as e:
-            logger.warning(f"Could not transcribe audio: {e}")
+        text, words, _lines = await transcribe_timed(audio_path, f"song {song_id}")
+        transcribed_lyrics = text or None
 
     # Update song with audio file reference and duration if extracted
     update_data = {
         "audio_file": audio_filename,
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
+    # Timings belong to one recording: a new recording gets its own (when transcribed) or none.
+    update_data["word_times"] = word_times_from(words) if transcribe else []
     if extracted_duration and (replace_existing or not song.get("duration")):
         update_data["duration"] = extracted_duration
     update = {"$set": update_data}

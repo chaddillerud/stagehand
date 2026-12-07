@@ -27,6 +27,24 @@ export default function Covers() {
   const rows = useMemo(() => coversNeeding(songs || [], bandNames), [songs, bandNames.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   // React refuses javascript: links, so the bookmark's address is set on the element directly.
   const bookmarkRef = (el) => { if (el) el.setAttribute("href", code); };
+  const [filling, setFilling] = useState(false);
+  const missingDetails = (songs || []).filter((s) => s.artist?.trim() && (!s.tempo?.trim() || !s.duration?.trim())).length;
+  const fillDetails = async () => {
+    setFilling(true);
+    try {
+      const { data } = await axios.post(`${API}/songs/lookup-details`);
+      toast.info(data.message);
+      // The server works through the list in the background; follow it, then show the result.
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const { data: status } = await axios.get(`${API}/songs/lookup-details`);
+        if (!status.running) { toast.success(`Checked ${status.checked} of ${status.total} songs: filled ${status.tempos} tempos and ${status.lengths} lengths.`); break; }
+      }
+      load();
+    }
+    catch (e) { toast.error(typeof e.response?.data?.detail === "string" ? e.response.data.detail : "Could not look up tempos and lengths"); }
+    finally { setFilling(false); }
+  };
   const copy = () => navigator.clipboard.writeText(code).then(() => toast.success("Bookmark code copied")).catch(() => toast.error("Could not copy. Select the code and copy it."));
 
   return (
@@ -35,6 +53,13 @@ export default function Covers() {
         <h1 className="text-2xl font-semibold text-white">Covers needing chords or lyrics</h1>
         <p className="text-sm text-zinc-400">Songs by other artists without a chord chart or lyrics. Stagehand never downloads chord sites: you open the page, and the bookmark or a paste brings in what you are looking at.</p>
       </div>
+
+      {missingDetails > 0 && (
+        <section className="rounded-xl border border-zinc-800 p-4 flex flex-wrap items-center gap-3">
+          <p className="flex-1 min-w-48 text-sm">{missingDetails} song{missingDetails === 1 ? " has" : "s have"} no tempo or length. Look them up in a public music catalogue (Deezer): only blank fields are filled. New songs are looked up when added.</p>
+          <button className="btn-secondary rounded p-2 text-sm" disabled={filling} onClick={fillDetails}>{filling && <Loader2 size={14} className="inline animate-spin mr-2" />}Fill tempo &amp; length</button>
+        </section>
+      )}
 
       <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
         <h2 className="font-semibold text-white">Send to Stagehand bookmark</h2>
