@@ -254,6 +254,14 @@ export default function Dashboard() {
             
             <div className="flex gap-3">
               <button
+                data-testid="covers-btn"
+                onClick={() => navigate("/covers")}
+                title="Covers still missing chords or lyrics"
+                className="btn-secondary rounded-lg px-4 py-2.5 flex items-center gap-2 font-oswald uppercase tracking-wider text-sm transition-colors"
+              >
+                Covers
+              </button>
+              <button
                 data-testid="import-song-btn"
                 onClick={() => navigate("/music-import")}
                 title="Import music (PDF, text, ChordPro and audio)"

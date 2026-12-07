@@ -17,6 +17,8 @@ import Rehearsals from "./pages/Rehearsals";
 import Charts from "./pages/Charts";
 import Tabs from "./pages/Tabs";
 import MusicImport from "./pages/MusicImport";
+import Covers from "./pages/Covers";
+import ChordImport from "./pages/ChordImport";
 import Backups from "./pages/Backups";
 import Settings from "./pages/Settings";
 import { Toaster } from "sonner";
@@ -39,6 +41,8 @@ function App() {
           <Route path="/charts/:songId" element={<Charts />} />
           <Route path="/tabs" element={<Tabs />} />
           <Route path="/music-import" element={<MusicImport />} />
+            <Route path="/covers" element={<Covers />} />
+            <Route path="/chord-import" element={<ChordImport />} />
           <Route path="/tabs/:songId" element={<Tabs />} />
           <Route path="/backup" element={<Backups />} />
           <Route path="/settings" element={<Settings />} />

@@ -13,7 +13,7 @@ const under=(pathname,path)=>pathname===path||pathname.startsWith(path+'/');
 export function workspaceFor(pathname){
   if(pathname==='/')return '/';
   if(pathname==='/setlists'||/^\/(?:setlist|prompter)(?:\/|$)/.test(pathname))return '/setlist';
-  if(/^\/(?:song|songs|music-import)(?:\/|$)/.test(pathname))return '/songs';
+  if(/^\/(?:song|songs|music-import|covers|chord-import)(?:\/|$)/.test(pathname))return '/songs';
   if(/^\/(?:repertoire|charts|tabs)(?:\/|$)/.test(pathname))return '/repertoire';
   if(under(pathname,'/backup')||under(pathname,'/settings'))return '/settings';
   return ['/gigs','/rehearsals','/offline'].find(path=>under(pathname,path))||'';
