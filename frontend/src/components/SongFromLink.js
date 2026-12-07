@@ -2,12 +2,14 @@ import { useState } from "react";
 import axios from "axios";
 import { Link2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { useNavigate } from "react-router-dom";
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // Add a song from a Bandcamp track or YouTube video link: to the library, and optionally to a band's repertoire.
 // requireBand: the band is always added (Repertoire page); otherwise it is a choice (song library).
 export default function SongFromLink({ bandId = "", bandName = "", requireBand = false, onClose, onDone }) {
+  const navigate = useNavigate();
   const [url, setUrl] = useState("");
   const [toBand, setToBand] = useState(!!bandId);
   const [audio, setAudio] = useState(true);
@@ -30,7 +32,7 @@ export default function SongFromLink({ bandId = "", bandName = "", requireBand =
         const extras = [data.lyrics_source === "bandcamp" ? "lyrics from Bandcamp" : data.lyrics_source === "transcribed" ? "transcribed lyrics" : "",
           data.audio_attached ? "practice audio" : "", data.song.chord_chart ? "draft chords (verify by ear)" : ""].filter(Boolean);
         toast.success(`Added ${name} to your library${band}.${extras.length ? " With " + extras.join(", ") + "." : ""}`, { duration: 8000 });
-        if (!data.song.lyrics) toast.warning(`${data.site || "The site"} has no lyrics for this song. Add them in the editor.`, { duration: 8000 });
+        if (!data.song.lyrics) toast.warning(`${data.site || "The site"} has no lyrics for this song. Paste a chord sheet to add chords and lyrics in one go.`, { duration: 12000, action: { label: "Paste chord sheet", onClick: () => navigate(`/song/${data.song.id}#chord-sheet`) } });
       }
       (data.warnings || []).forEach((w) => toast.warning(w, { duration: 8000 }));
       onDone?.(data);

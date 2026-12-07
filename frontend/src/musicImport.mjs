@@ -42,3 +42,9 @@ export function chordDraft(raw){
   if(!paired)return {chart:'',lyrics:'',key,paired,reason:'No unambiguous aligned chord/lyric lines found.'};
   return {chart:chart.join('\n'),lyrics:lyrics.join('\n'),key,paired,unpaired,reason:'Review the derived chart and lyrics before saving.'};
 }
+// A search on Ultimate Guitar for one song: a plain link the player opens; Stagehand never requests the site.
+export function ugSearchUrl(name,artist){const q=[artist,name].map(v=>String(v||'').trim()).filter(Boolean).join(' ');return q?`https://www.ultimate-guitar.com/search.php?search_type=title&value=${encodeURIComponent(q)}`:'';}
+// The chart key when a pasted sheet names none: the first chord's root, minor if that chord is minor.
+export function keyFromChart(chart){const first=[...String(chart||'').matchAll(/\[([^\]\s]+)\]/g)].map(m=>m[1]).find(c=>CHORD.test(c));const m=first&&first.match(/^([A-G][#b]?)(m(?!aj))?/);return m?m[1]+(m[2]||''):'';}
+// A chords-over-lyrics sheet the player pasted: chart, lyrics and key for the song, or the reason it cannot be used.
+export function pastedSheet(raw){const d=chordDraft(raw);if(!d.paired)return {ok:false,reason:d.reason};return {ok:true,chart:d.chart,lyrics:d.lyrics,key:d.key||keyFromChart(d.chart),lines:d.paired};}

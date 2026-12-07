@@ -2,7 +2,7 @@ import PracticeTrack from "../components/PracticeTrack";
 import { useState, useEffect, useRef } from "react";
 import {rememberWork} from "../home.mjs";
 import {useBandFocus} from "../components/BandFocus";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { ArrowLeft, Save, Trash2, Wand2, Music, Loader2, Mic } from "lucide-react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import ScoreView from "../components/ScoreView";
 import {DISPLAY_OPTIONS} from "../performanceDisplay.mjs";
 import {normalizeTab} from "../tabs.mjs";
 import { existingSongToast } from "../components/MergeDuplicates";
+import ChordSheetPaste from "../components/ChordSheetPaste";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -20,6 +21,7 @@ const API = `${BACKEND_URL}/api`;
 export default function SongEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const isNew = id === 'new';
   const focus=useBandFocus();
   const audioInputRef = useRef(null);
@@ -207,6 +209,20 @@ export default function SongEditor() {
       if(isNew)navigate(`/song/${response.data.id}`);
     }catch(error){existingSongToast(error,navigate,'Failed to save song');}finally{setSaving(false);}
   };
+  // A pasted chord sheet fills the chart, lyrics and key, then saves. Existing lyrics or a chart are replaced only when confirmed.
+  const [saveAfterSheet,setSaveAfterSheet]=useState(false);
+  const applySheet=(sheet)=>{
+    const replaceLyrics=!lyrics.trim()||lyrics.trim()===sheet.lyrics.trim()||window.confirm('This song already has lyrics. Replace them with the lyrics from the chord sheet?');
+    const replaceChart=!chart.trim()||window.confirm('This song already has a chord chart. Replace it with the chord sheet?');
+    if(!replaceLyrics&&!replaceChart)return;
+    if(replaceChart){setChart(sheet.chart);if(sheet.key)setChartKey(sheet.key);setDisplay(d=>d==='lyrics'?'chart':d);}
+    if(replaceLyrics)setLyrics(sheet.lyrics);
+    if(replaceChart&&!sheet.key){toast.warning('Set the chord-shape key under Editable chord chart, then Save.');return;}
+    setSaveAfterSheet(true);
+  };
+  // Runs after the render that holds the sheet's values, so saveSong sends them.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(saveAfterSheet){setSaveAfterSheet(false);saveSong();}},[saveAfterSheet]);
   const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/songs');};
 
   const deleteSong = async () => {
@@ -404,6 +420,7 @@ export default function SongEditor() {
             <div className="rounded-xl border border-zinc-800 p-4 space-y-3"><div className="flex flex-wrap items-center gap-3"><div className="flex-1"><h2 className="font-semibold">Original chord sheet</h2><p className="text-sm text-zinc-400">{loaded?.score_file?`${loaded.score_pages} PDF page(s) attached`:'No PDF attached'}</p></div>{loaded?.score_file&&<><button className="btn-secondary rounded p-2" onClick={()=>setPdfOpen(v=>!v)}>{pdfOpen?'Hide':'View'} PDF</button><a className="btn-secondary rounded p-2" href={`${API}/scores/${encodeURIComponent(id)}/download`}>Download</a></>}{!isNew&&<button className="btn-secondary rounded p-2" onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes and open Import?'))navigate(`/music-import?song=${encodeURIComponent(id)}`);}}>Import music</button>}</div>{pdfOpen&&loaded?.score_file&&<ScoreView song={loaded}/>}</div>
             <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Editable chord chart {chart?'· saved/draft':'· empty'}</summary><label className="block">Chord-shape key<input value={chartKey} onChange={e=>setChartKey(e.target.value)} placeholder="G or Am" className="block bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={8}/></label><textarea aria-label="ChordPro chart" value={chart} onChange={e=>setChart(e.target.value)} rows={14} maxLength={100000} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono" placeholder="[G]Your own lyrics with chords"/><div className="flex gap-3 flex-wrap"><label className="btn-secondary rounded p-2">Load ChordPro<input type="file" accept=".cho,.chopro,.chordpro,.crd,.txt" className="block" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;if(chart&&!window.confirm('Replace the chart draft?'))return;try{setChart(normalizeTab(await f.text()));}catch(err){toast.error(err.message);}}}/></label>{!isNew&&<a href={`/charts/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer" className="btn-secondary rounded p-2">Advanced transpose / print (saved chart)</a>}{!isNew&&<div className="w-full rounded border border-zinc-700 p-2 space-y-2"><div className="font-semibold">Chords from a recording{detecting&&<Loader2 size={16} className="inline animate-spin ml-2"/>}</div><p className="text-xs text-zinc-400">Detects guitar chords and places them over this song's lyrics. A draft to check by ear.</p><div className="flex gap-3 flex-wrap items-center">{audioFile&&<button type="button" className="btn-secondary rounded p-2" disabled={detecting} onClick={()=>chordsFromRecording(null)}>Use attached recording</button>}<label className="btn-secondary rounded p-2">Choose recording<input type="file" accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.aac,audio/*" className="block" disabled={detecting} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)chordsFromRecording(f);}}/></label></div></div>}</div>{chart&&<ChordChart source={chart} sourceKey={chartKey} targetKey={chartKey}/>}</details>
             <details className="rounded-xl border border-zinc-800 p-4 space-y-3"><summary className="cursor-pointer font-semibold">Tablature / raw chord sheet {tab?'· saved/draft':'· empty'}</summary><label>Source link<input value={source} onChange={e=>setSource(e.target.value)} className="block w-full bg-zinc-950 border border-zinc-700 rounded p-2" maxLength={2000}/></label><textarea aria-label="Tablature" wrap="off" rows={12} maxLength={100000} value={tab} onChange={e=>setTab(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded p-2 font-mono whitespace-pre"/>{tab&&<TabView text={tab}/>}</details>
+          {!isNew&&loaded&&(!lyrics.trim()||!chart.trim())&&<ChordSheetPaste name={name} artist={artist} onSheet={applySheet} focus={location.hash==='#chord-sheet'}/>}
           {/* Lyrics Card */}
           <div className="bg-zinc-900/50 border border-zinc-800 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">
