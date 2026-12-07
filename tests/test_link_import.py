@@ -112,6 +112,13 @@ def test_song_links():
     assert li.site_name('https://music.apple.com/us/album/x/1') == '' and li.site_name(None) == ''
 
 
+def test_artist_alias():
+    assert li.current_artist('J Eastman and the Drunk Uncles') == 'The Drunk Uncles'
+    assert li.current_artist('j eastman & the drunk uncles') == 'j eastman & the drunk uncles'  # only the listed spelling, ignoring case/punctuation
+    assert li.current_artist('J. EASTMAN AND THE DRUNK UNCLES!') == 'The Drunk Uncles'
+    assert li.current_artist('The Refreshments') == 'The Refreshments' and li.current_artist('') == ''
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

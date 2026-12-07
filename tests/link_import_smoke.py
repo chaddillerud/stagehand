@@ -30,7 +30,7 @@ def main():
     assert code==200,(code,first)
     song=first['song'];sid=song['id']
     try:
-        assert song['name']=='Not The Liquor' and song['artist']=='J Eastman and the Drunk Uncles' and song['duration']=='3:16'
+        assert song['name']=='Not The Liquor' and song['artist']=='The Drunk Uncles' and song['duration']=='3:16'
         assert song['source_url']==TRACK and 'Album: No Capo Required' in song['notes'] and not song['audio_file']
         band=request('POST','/api/gig-management/bands',{'name':'link-validation-'+uuid.uuid4().hex},expected=201)
         assert post({'url':TRACK,'band_id':'missing-band'})[0]==404

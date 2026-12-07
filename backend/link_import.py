@@ -27,6 +27,9 @@ _YOUTUBE_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.yout
 _VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 _ACCEPTED = 'Paste a Bandcamp track link (https://artist.bandcamp.com/track/song-name) or a YouTube video link.'
 YOUTUBE_PAGE_MAX_BYTES = 4 * 1024 * 1024
+# Old names a site still shows for a band, and the name used in Stagehand (compared ignoring case and punctuation).
+# J Eastman left; Bandcamp still lists the band under the old name.
+ARTIST_ALIASES = {'J Eastman and the Drunk Uncles': 'The Drunk Uncles'}
 
 
 class LinkError(Exception):
@@ -229,7 +232,20 @@ async def _youtube_length(source: str):
     return int(found.group(1)) if found else None
 
 
+def current_artist(artist: str) -> str:
+    """The band's current name when a site still shows an old one."""
+    from song_identity import norm
+    key = norm(artist)
+    return next((new for old, new in ARTIST_ALIASES.items() if norm(old) == key), artist) if key else artist
+
+
 async def fetch_details(url: str) -> dict:
+    details = await _fetch_details(url)
+    details['artist'] = current_artist(details['artist'])
+    return details
+
+
+async def _fetch_details(url: str) -> dict:
     kind, source = classify(url)
     if kind == 'youtube':
         query = urlencode({'url': source, 'format': 'json'})
