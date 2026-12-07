@@ -81,7 +81,7 @@ export default function Dashboard() {
   };
 
   const deleteSong = async (id, name) => {
-    if (!window.confirm(`Delete "${name}"?`)) return;
+    if (!window.confirm(`Delete "${name}"? You can restore it from Backup > Recently deleted for 30 days.`)) return;
 
     try {
       await axios.delete(`${API}/songs/${id}`);

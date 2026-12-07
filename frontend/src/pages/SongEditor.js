@@ -210,7 +210,7 @@ export default function SongEditor() {
   const leave=()=>{if(!dirty||window.confirm('Discard unsaved song changes?'))navigate('/songs');};
 
   const deleteSong = async () => {
-    if (!window.confirm("Delete this song? It will be removed from all set lists.")) return;
+    if (!window.confirm("Delete this song? It will be removed from all set lists. You can restore it (back into those set lists) from Backup > Recently deleted for 30 days.")) return;
 
     try {
       await axios.delete(`${API}/songs/${id}`);

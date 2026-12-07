@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 import uuid
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import aiohttp
 import asyncio
 import tempfile
@@ -262,29 +262,85 @@ async def update_song(song_id: str, input: SongUpdate):
 
     return updated_song
 
+async def read_upload(file: UploadFile, limit: int, label: str) -> bytes:
+    """The upload's bytes, refusing anything over limit before it is read into memory."""
+    if file.size is not None and file.size > limit:
+        raise HTTPException(status_code=400, detail=f"File too large. Maximum size: {label}")
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=400, detail=f"File too large. Maximum size: {label}")
+    return content
+
+
 @api_router.delete("/songs/{song_id}")
 async def delete_song(song_id: str):
-    result = await db.songs.delete_one({"id": song_id})
-    if result.deleted_count == 0:
+    """Moves the song to Recently deleted (restorable for 30 days; its recording file is kept) and cleans up references:
+    set lists (positions remembered for restore), planned rehearsals, and arrangements made from it."""
+    song = await db.songs.find_one({"id": song_id}, {"_id": 0})
+    if not song:
         raise HTTPException(status_code=404, detail="Song not found")
+    now = datetime.now(timezone.utc).isoformat()
+    placements = [{"id": s["id"], "index": s["song_ids"].index(song_id)}
+                  for s in await db.setlists.find({"song_ids": song_id}, {"_id": 0, "id": 1, "song_ids": 1}).to_list(length=None)]
+    await db.deleted_songs.insert_one({"song": song, "deleted_at": now, "setlists": placements})
+    await db.songs.delete_one({"id": song_id})
+    await db.setlists.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}, "$set": {"updated_at": now}})
+    # Planned (not yet held) rehearsals drop it, so the plan stays editable; past outcomes are history and stay.
+    await db.stagehand_rehearsals.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}})
+    await db.songs.update_many({"arrangement_of": song_id}, {"$set": {"arrangement_of": ""}})
+    return {"message": "Song deleted. You can restore it from Backup > Recently deleted for 30 days."}
 
-    # Remove from all setlists
-    await db.setlists.update_many({"song_ids": song_id}, {"$pull": {"song_ids": song_id}, "$set": {"updated_at": datetime.now(timezone.utc).isoformat()}})
 
-    return {"message": "Song deleted successfully"}
+@api_router.get("/deleted-songs")
+async def list_deleted_songs():
+    """Recently deleted songs, newest first. Older than 30 days are removed from the list (their files stay until cleanup)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    await db.deleted_songs.delete_many({"deleted_at": {"$lt": cutoff}})
+    rows = await db.deleted_songs.find({}, {"_id": 0}).sort("deleted_at", -1).to_list(length=200)
+    return [{"id": r["song"]["id"], "name": r["song"].get("name", ""), "artist": r["song"].get("artist", ""),
+             "deleted_at": r["deleted_at"], "setlists": len(r.get("setlists") or []),
+             "recording": bool(r["song"].get("audio_file"))} for r in rows]
+
+
+@api_router.post("/deleted-songs/{song_id}/restore")
+async def restore_deleted_song(song_id: str):
+    row = await db.deleted_songs.find_one({"song.id": song_id}, {"_id": 0})
+    if not row:
+        raise HTTPException(status_code=404, detail="Not in Recently deleted")
+    song = row["song"]
+    await ensure_new_song(song.get("name"), song.get("artist"), exclude_id=song_id)
+    if await db.songs.find_one({"id": song_id}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="That song is already in the library")
+    song["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.songs.insert_one(dict(song))
+    put_back = 0
+    for place in row.get("setlists") or []:
+        sl = await db.setlists.find_one({"id": place["id"]}, {"_id": 0, "song_ids": 1})
+        if sl is None or song_id in sl["song_ids"]:
+            continue
+        ids = list(sl["song_ids"])
+        ids.insert(min(int(place.get("index", len(ids))), len(ids)), song_id)
+        await db.setlists.update_one({"id": place["id"]}, {"$set": {"song_ids": ids, "updated_at": song["updated_at"]}})
+        put_back += 1
+    await db.deleted_songs.delete_many({"song.id": song_id})
+    return {"message": f"Restored {song.get('name', 'the song')}" + (f" and put it back in {put_back} set list{'s' if put_back != 1 else ''}" if put_back else ""),
+            "id": song_id, "setlists": put_back}
 
 @api_router.post("/songs/import", status_code=201)
 async def import_song(file: UploadFile = File(...)):
     if not file.filename.endswith('.txt'):
         raise HTTPException(status_code=400, detail="Only .txt files are supported")
 
-    content = await file.read()
-    text = content.decode('utf-8')
+    content = await read_upload(file, 2 * 1024 * 1024, "2MB")
+    try:
+        text = content.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = content.decode('cp1252', errors='replace')  # Older Windows/Notepad lyric files
 
-    lines = text.strip().split('\n')
+    lines = [line.rstrip('\r') for line in text.strip().split('\n')]
 
     # Try to parse first line as "Title - Artist" or just "Title"
-    if lines:
+    if lines and lines[0].strip():
         first_line = lines[0].strip()
         if ' - ' in first_line:
             parts = first_line.split(' - ', 1)
@@ -353,11 +409,7 @@ async def create_song_from_audio(file: UploadFile = File(...), band: str = Query
         )
 
     # Read file content
-    content = await file.read()
-
-    # Check file size (50MB limit)
-    if len(content) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
+    content = await read_upload(file, 50 * 1024 * 1024, "50MB")
 
     default_name = os.path.splitext(file.filename)[0]
     await ensure_new_song(default_name, "", hint="Open it and upload this recording on its Audio tab.")
@@ -447,9 +499,7 @@ async def chords_from_audio(song_id: str, apply: bool = False, replace: bool = F
             ext = os.path.splitext(file.filename)[1].lower()
             if ext not in AUDIO_EXTENSIONS:
                 raise HTTPException(status_code=400, detail=f"Unsupported file type. Allowed: {', '.join(AUDIO_EXTENSIONS)}")
-            content = await file.read()
-            if len(content) > 50 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
+            content = await read_upload(file, 50 * 1024 * 1024, "50MB")
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
                 tmp.write(content)
                 temp_path = tmp.name
@@ -774,11 +824,7 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, replace_exis
         )
 
     # Read file content
-    content = await file.read()
-
-    # Check file size (50MB limit for practice tracks)
-    if len(content) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large. Maximum size: 50MB")
+    content = await read_upload(file, 50 * 1024 * 1024, "50MB")
 
     # Preserve the previous recording during replacement. Orphans are retained for safety.
 
@@ -829,10 +875,15 @@ async def upload_song_audio(song_id: str, transcribe: bool = False, replace_exis
     }
     if extracted_duration and (replace_existing or not song.get("duration")):
         update_data["duration"] = extracted_duration
+    update = {"$set": update_data}
     if transcribed_lyrics:
         update_data["lyrics"] = transcribed_lyrics
+        previous = song.get("lyrics") or ""
+        # Typed lyrics are kept in Lyric history (restorable), never silently replaced.
+        if previous.strip() and previous != transcribed_lyrics and len(previous) <= 100000:
+            update["$push"] = {"lyric_history": {"$each": [{"lyrics": previous, "saved_at": update_data["updated_at"]}], "$slice": -10}}
 
-    await db.songs.update_one({"id": song_id}, {"$set": update_data})
+    await db.songs.update_one({"id": song_id}, update)
 
     return {
         "message": "Audio uploaded successfully",
@@ -897,10 +948,10 @@ async def transcribe_audio(file: UploadFile = File(...)):
         )
 
     # Check file size (25MB limit)
-    content = await file.read()
-    if len(content) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large. Maximum size: 25MB")
-
+    content = await read_upload(file, 25 * 1024 * 1024, "25MB")
+    song_name = os.path.splitext(file.filename)[0]
+    await ensure_new_song(song_name, "")  # 409 with the existing song, before paying for transcription
+    tmp_path = None
     try:
         # Initialize OpenAI transcription client
         stt = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -918,18 +969,12 @@ async def transcribe_audio(file: UploadFile = File(...)):
                 response_format="text"
             )
 
-        # Clean up temp file
-        os.unlink(tmp_path)
-
         # Extract text from response (handle both string and object)
         if isinstance(response, str):
             transcribed_text = response
         else:
             # If it's an object, try to get the text attribute
             transcribed_text = getattr(response, 'text', str(response))
-
-        # Parse filename for song name (remove extension)
-        song_name = os.path.splitext(file.filename)[0]
 
         # Create song with transcribed lyrics
         song_data = SongCreate(
@@ -940,9 +985,17 @@ async def transcribe_audio(file: UploadFile = File(...)):
 
         return await create_song(song_data)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Transcription error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Transcription failed: {str(e)}")
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 @api_router.post("/songs/transcribe-url", status_code=201)
 async def transcribe_audio_url(request: AudioTranscribeRequest):
@@ -1040,6 +1093,11 @@ async def update_setlist(setlist_id: str, input: SetListUpdate):
 
 @api_router.delete("/setlists/{setlist_id}")
 async def delete_setlist(setlist_id: str):
+    gig = await db.stagehand_gigs.find_one({"sets.setlist_id": setlist_id, "status": {"$ne": "completed"}}, {"_id": 0, "date": 1, "venue_name": 1, "title": 1})
+    if gig:
+        # An upcoming show that uses it could no longer be edited or completed. (Completed shows keep their own copy.)
+        where = " ".join(str(gig.get(k) or "") for k in ("date", "title", "venue_name")).strip() or "an upcoming show"
+        raise HTTPException(status_code=409, detail=f"This set list is used by the show {where}. Remove it from the show first.")
     result = await db.setlists.delete_one({"id": setlist_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="SetList not found")
@@ -1259,14 +1317,47 @@ from member_routes import build_member_router, install_account_boundary
 app.include_router(build_member_router(db, AUDIO_STORAGE_DIR))
 from share_routes import build_share_router
 app.include_router(build_share_router(db, AUDIO_STORAGE_DIR))
-_backup_write_lock = asyncio.Lock()
+class _SharedExclusive:
+    """Writes run side by side (shared); a backup export waits for them and holds writes off while it runs (exclusive).
+    The old single lock made every save wait for any long upload, chord detection or import."""
+    def __init__(self):
+        self._cond = asyncio.Condition()
+        self._writers = 0
+        self._exclusive = False
+
+    async def shared(self, call):
+        async with self._cond:
+            await self._cond.wait_for(lambda: not self._exclusive)
+            self._writers += 1
+        try:
+            return await call()
+        finally:
+            async with self._cond:
+                self._writers -= 1
+                self._cond.notify_all()
+
+    async def exclusive(self, call):
+        async with self._cond:
+            await self._cond.wait_for(lambda: not self._exclusive)
+            self._exclusive = True
+            await self._cond.wait_for(lambda: self._writers == 0)
+        try:
+            return await call()
+        finally:
+            async with self._cond:
+                self._exclusive = False
+                self._cond.notify_all()
+
+
+_backup_write_lock = _SharedExclusive()
 
 @app.middleware('http')
 async def backup_consistency(request, call_next):
     path = request.url.path
-    if path.startswith('/api/') and (request.method in ('POST','PUT','PATCH','DELETE') or path == '/api/backup/export'):
-        async with _backup_write_lock:
-            return await call_next(request)
+    if path == '/api/backup/export' or path == '/api/backup/import':
+        return await _backup_write_lock.exclusive(lambda: call_next(request))
+    if path.startswith('/api/') and request.method in ('POST','PUT','PATCH','DELETE'):
+        return await _backup_write_lock.shared(lambda: call_next(request))
     return await call_next(request)
 
 

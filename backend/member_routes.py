@@ -128,6 +128,9 @@ def install_account_boundary(app):
                 return JSONResponse({'detail':'Member sign-in is disabled.'}, status_code=503, headers=SECURITY_HEADERS)
         elif not owner_authorized(request.headers.get('authorization',''), os.environ.get('STAGEHAND_USERNAME',''), os.environ.get('STAGEHAND_PASSWORD','')):
             return JSONResponse({'detail':'Owner authentication required.'}, status_code=401, headers={**SECURITY_HEADERS,'WWW-Authenticate':'Basic realm="Stagehand"'})
+        elif request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('sec-fetch-site','') == 'cross-site':
+            # The browser re-sends the owner's saved login to any site that posts a form here; refuse changes started elsewhere.
+            return JSONResponse({'detail':'Changes must come from Stagehand itself.'}, status_code=403, headers=SECURITY_HEADERS)
         response = await call_next(request)
         if is_member or path.startswith('/api/member-admin'):
             response.headers.update(SECURITY_HEADERS)

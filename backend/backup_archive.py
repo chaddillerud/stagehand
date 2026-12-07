@@ -104,7 +104,8 @@ def validate_library(library):
         for row in rows:
             require(isinstance(row, dict), 'Invalid record')
             record_id = row.get('id')
-            require(isinstance(record_id, str) and 0 < len(record_id) <= 100 and record_id not in ids, 'Duplicate or invalid record ID')
+            # Song ids become recording file names on upload: letters, digits, '-' and '_' only.
+            require(isinstance(record_id, str) and 0 < len(record_id) <= 100 and record_id not in ids and re.fullmatch(r'[A-Za-z0-9_-]+', record_id), 'Duplicate or invalid record ID')
             ids.add(record_id)
             fields(row)
             label = 'title' if collection in ('stagehand_gigs', 'stagehand_rehearsals') else 'name'
@@ -132,10 +133,16 @@ def create_archive(path, library, audio_root, identity):
     library = decode(raw); validate_library(library)
     files = []
     ignored = []
+    # Only files a song uses: replaced recordings and files of deleted songs no longer ride along in every backup.
+    used = {s.get(k) for s in library.get('songs', []) for k in ('audio_file', 'score_file') if s.get(k)}
+    unused = []
     for f in sorted(audio_root.iterdir(), key=lambda p:p.name):
         if f.is_symlink() or not f.is_file() or not safe_media(f.name):
             if f.is_file() or f.is_symlink():
                 ignored.append(f.name)
+            continue
+        if f.name not in used:
+            unused.append(f.name)
             continue
         files.append(f)
     require(len(files) <= MAX_AUDIO, 'Too many audio files')
@@ -159,7 +166,7 @@ def create_archive(path, library, audio_root, identity):
             validate_score_hash(f.name, entries[f.name])
         manifest={'format':'stagehand-portable','schema':1,'created_at':datetime.now(timezone.utc).isoformat(), 'application':identity,
                   'library':{'size':len(raw),'sha256':digest(raw)},'counts':{k:len(v) for k,v in library.items()},'audio':entries,
-                  'missing_audio':missing_audio(library, entries),'ignored_files':ignored}
+                  'missing_audio':missing_audio(library, entries),'ignored_files':ignored,'unused_files':len(unused)}
         metadata=encoded(manifest)
         require(len(metadata)<=MAX_JSON and len(raw)+sum(v['size'] for v in entries.values())+len(metadata)<=MAX_BYTES, 'Backup exceeds size limit')
         z.writestr('manifest.json',metadata)
